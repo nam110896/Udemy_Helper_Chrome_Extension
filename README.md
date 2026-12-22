@@ -8,7 +8,7 @@ A local-first learning assistant for Udemy. Automatically skip optional feedback
 
 ## Cài đặt nhanh
 
-1. Tải `dist/Udemy_helper_1.1.0.zip` từ repository, hoặc chọn Code → Download ZIP.
+1. Tải [Udemy_helper_1.1.0.zip](dist/Udemy_helper_1.1.0.zip) từ repository, hoặc chọn Code → Download ZIP.
 2. Giải nén vào thư mục cố định.
 3. Mở Chrome → `chrome://extensions` → bật Developer mode → Load unpacked.
 4. Chọn thư mục **Udemy_helper** chứa trực tiếp `manifest.json`.

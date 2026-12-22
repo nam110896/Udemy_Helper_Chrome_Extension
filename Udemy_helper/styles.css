@@ -1,0 +1,5 @@
+/* Only explicitly classified, optional marketing elements are hidden.
+   Never hide body, app root, player, generic overlays, or entitlement gates. */
+[data-uh-optional-promo="banner"] {
+  display: none !important;
+}

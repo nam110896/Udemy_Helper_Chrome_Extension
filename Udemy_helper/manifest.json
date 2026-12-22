@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Udemy_helper",
+  "version": "1.1.0",
+  "description": "Tự động chuyển bài, bỏ qua khảo sát tùy chọn và ghi tab học Udemy khi được phép.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "tabCapture",
+    "offscreen",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://*.udemy.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Udemy_helper",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.udemy.com/course/*"
+      ],
+      "js": [
+        "shared.js",
+        "content.js"
+      ],
+      "css": [
+        "styles.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

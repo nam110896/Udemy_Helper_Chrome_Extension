@@ -1,0 +1,296 @@
+/* MV3 coordinator: durable settings/counter; media lifecycle belongs to offscreen.js. */
+"use strict";
+importScripts("shared.js");
+const OFFSCREEN="offscreen.html";
+let chain=Promise.resolve();
+let creating=null;
+let downloadRunning=false,downloadRequested=false;
+let lastError="";
+const errText=e=>e?.message||String(e);
+function queue(task){
+  const next=chain.then(task,task);
+  chain=next.catch(()=>{});
+  return next;
+}
+async function hasOffscreen(){
+  const contexts=await chrome.runtime.getContexts({contextTypes:["OFFSCREEN_DOCUMENT"],documentUrls:[chrome.runtime.getURL(OFFSCREEN)]});
+  return contexts.length>0;
+}
+async function ensureOffscreen(){
+  if(await hasOffscreen())return;
+  creating ||= chrome.offscreen.createDocument({url:OFFSCREEN,reasons:["USER_MEDIA","BLOBS"],
+    justification:"Ghi tab do người dùng bật, tạo tệp video và duy trì luồng khi popup đóng."})
+    .finally(()=>{creating=null;});
+  await creating;
+}
+const empty=()=>({enabled:false,tabId:null,phase:"idle",recording:false,lessonKey:null,error:"",pending:[],lastSaved:""});
+async function command(type,extra={}){
+  const r=await chrome.runtime.sendMessage({target:"offscreen",type,...extra});
+  if(!r?.ok)throw new Error(r?.error||"Không nhận được phản hồi từ recorder.");
+  return r.state;
+}
+async function state(){
+  return await hasOffscreen()?command("STATUS"):empty();
+}
+async function prefs(){
+  const {settings}=await chrome.storage.local.get("settings");
+  const result={...UH.defaults};
+  for(const key of Object.keys(result))if(UH.validSetting(key,settings?.[key]))result[key]=settings[key];
+  return result;
+}
+// Keep a stable folder and incrementing counter per hostname/course slug.
+// A changing course title never moves previously saved videos.
+async function reserveNumber(actual,title){
+  const {courseIndex={}}=await chrome.storage.local.get("courseIndex");
+  const index={...courseIndex};
+  const key=actual.courseKey;
+  const existing=index[key];
+  let folder=existing?.folder;
+  if(!folder){
+    const base=UH.safeComponent(title||UH.slugTitle(actual.course),68)||"Khóa học";
+    const used=new Set(Object.entries(index).filter(([id])=>id!==key).map(([,v])=>UH.normalize(v?.folder)));
+    folder=base;
+    let n=2;
+    while(used.has(UH.normalize(folder)))folder=base+" ("+(n++)+")";
+  }
+  const count=Number.isSafeInteger(existing?.count)&&existing.count>=0?existing.count+1:1;
+  index[key]={folder,count};
+  await chrome.storage.local.set({courseIndex:index});
+  return {number:count,folder};
+}
+async function savedVideos(){
+  // The Chrome download history is the source of truth. Match the directory,
+  // file type, completed/existing state AND this extension's stable ID.
+  const all=await chrome.downloads.search({filenameRegex:String.raw`[/\\]Udemy_helper[/\\].+\.(?:mp4|webm)$`,
+    state:"complete",limit:0,orderBy:["-startTime"]});
+  return all.filter(d=>UH.managedDownload(d,chrome.runtime.id));
+}
+function storageView(items){
+  return {count:items.length,bytes:items.reduce((sum,d)=>sum+Math.max(0,d.fileSize??d.totalBytes??0),0),
+    files:items.map(d=>({id:d.id,name:d.filename.split(/[/\\]/).pop()}))};
+}
+async function deleteVideos(ids){
+  if(!Array.isArray(ids)||ids.some(id=>!Number.isInteger(id)))throw new Error("Danh sách file không hợp lệ.");
+  const s=await state();
+  if(s.enabled||s.pending.some(p=>p.state!=="failed"))throw new Error("Stop & Save, đợi tải xong trước khi xóa video.");
+  const allowed=new Set((await savedVideos()).map(d=>d.id));
+  let count=0,failed=0,skipped=0;
+  for(const id of new Set(ids)){
+    if(!allowed.has(id)){skipped++;continue;}
+    try{
+      // Revalidate immediately before the destructive call.
+      const [d]=await chrome.downloads.search({id});
+      if(!UH.managedDownload(d,chrome.runtime.id)){skipped++;continue;}
+      await chrome.downloads.removeFile(id);
+      count++;
+    }catch(e){failed++;console.warn("[Udemy_helper] Delete:",id,errText(e));}
+  }
+  return {count,failed,skipped};
+}
+async function validTab(tabId){
+  if(!Number.isInteger(tabId))throw new Error("Không tìm thấy tab đang hoạt động.");
+  const tab=await chrome.tabs.get(tabId);
+  if(!UH.route(tab.url))throw new Error("Hãy mở một bài học trên Udemy (/course/.../learn/...).");
+  return tab;
+}
+function publicState(s){
+  return {...s,pending:s.pending.map(({url,...p})=>p),error:s.error||lastError};
+}
+async function badge(s){
+  await chrome.action.setBadgeText({text:s.recording?"REC":s.enabled?"ON":""}).catch(()=>{});
+  await chrome.action.setBadgeBackgroundColor({color:s.recording?"#b42318":"#475467"}).catch(()=>{});
+}
+async function savePending(s){
+  // Called only in the worker's serialized queue. Keep blob URLs alive until a
+  // browser download reports a terminal state. Reconcile after worker restarts.
+  for(const p of s.pending){
+    if(p.state==="downloading" && Number.isInteger(p.downloadId)){
+      const [d]=await chrome.downloads.search({id:p.downloadId});
+      if(d?.state==="complete") await command("DOWNLOAD_DONE",{token:p.token});
+      else if(!d||d.state==="interrupted") await command("DOWNLOAD_FAILED",{token:p.token,problem:d?.error||"Không tìm thấy download."});
+    } else if(p.state==="queued"){
+      try{
+        // If the worker died after chrome.downloads.download but before MARK,
+        // find the existing item by its unique blob URL rather than duplicate it.
+        const existing=(await chrome.downloads.search({url:p.url})).find(d=>d.state!=="interrupted");
+        const id=existing?.id ?? await chrome.downloads.download({url:p.url,filename:p.filename,conflictAction:"uniquify",saveAs:false});
+        await command("DOWNLOAD_MARK",{token:p.token,downloadId:id});
+        const [d]=await chrome.downloads.search({id});
+        if(d?.state==="complete")await command("DOWNLOAD_DONE",{token:p.token});
+        else if(d?.state==="interrupted")await command("DOWNLOAD_FAILED",{token:p.token,problem:d.error||"Download bị ngắt."});
+      }catch(e){
+        await command("DOWNLOAD_FAILED",{token:p.token,problem:errText(e)});
+      }
+    }
+  }
+}
+function kickDownloads(){
+  downloadRequested=true;
+  if(downloadRunning)return;
+  downloadRunning=true;
+  void (async()=>{
+    while(downloadRequested){
+      downloadRequested=false;
+      if(await hasOffscreen())await savePending(await state());
+    }
+  })().catch(e=>console.error("[Udemy_helper] Download reconciliation:",e))
+    .finally(()=>{downloadRunning=false;if(downloadRequested)kickDownloads();});
+}
+async function sync(s){
+  if(s.pending.some(p=>p.state!=="failed"))kickDownloads();
+  await badge(s);
+  return s;
+}
+async function lessonEvent(s,lesson,tabId){
+  if(!s.enabled || s.tabId!==tabId)return s;
+  let tab;
+  try{tab=await chrome.tabs.get(tabId);}catch{return command("STOP");}
+  const actual=UH.route(tab.url);
+  if(!actual)return command("STOP");
+  // Prevent a delayed SPA mutation message from rotating to a stale route.
+  if((actual.key||null)!==(lesson?.key||null))return s;
+  const newKey=lesson?.key||null;
+  const isNew=newKey!==s.lessonKey;
+  const needsNew=!!(newKey&&lesson.ready&&(isNew||(!s.recording && s.endedKey!==newKey)));
+  // Offscreen owns the ended guard; avoid reserving for an ended lesson.
+  const assignment=needsNew?await reserveNumber(actual,lesson.courseTitle):null;
+  return command("LESSON",{lesson:{...lesson,...(assignment?{folder:assignment.folder}:{})},number:assignment?.number});
+}
+async function start(tabId){
+  lastError="";
+  const tab=await validTab(tabId);
+  const r=UH.route(tab.url);
+  if(!r.key)throw new Error("Chưa mở video bài học cụ thể.");
+  let s=await state();
+  if(s.enabled){
+    if(s.tabId===tabId)return s;
+    throw new Error("Đang ghi tab Udemy khác. Hãy Stop & Save trước.");
+  }
+  let lesson;
+  try{lesson=await chrome.tabs.sendMessage(tabId,{target:"content",type:"GET_LESSON"});}
+  catch{throw new Error("Content script chưa sẵn sàng. Refresh tab Udemy rồi thử lại.");}
+  if(lesson?.key!==r.key)throw new Error("Bài đang chuyển. Hãy đợi tải xong và thử lại.");
+  if(!lesson.ready)throw new Error("Video chưa sẵn sàng hoặc đã kết thúc. Hãy mở/phát bài rồi bật Record.");
+  await ensureOffscreen();
+  // Must originate from the user's explicit extension action on this tab.
+  let streamId;
+  try{streamId=await chrome.tabCapture.getMediaStreamId({targetTabId:tabId});}
+  catch(e){throw new Error("Không thể kích hoạt tab capture. Đóng/mở popup trên tab Udemy và bật Record lại. "+errText(e));}
+  await command("OPEN",{tabId,streamId,mutePlayback:(await prefs()).mutePlayback});
+  try{
+    const fresh=await chrome.tabs.sendMessage(tabId,{target:"content",type:"GET_LESSON"});
+    const current=await validTab(tabId);
+    if(fresh?.key!==UH.route(current.url)?.key)throw new Error("Bài đổi quá nhanh; bật Record lại khi video ổn định.");
+    s=await lessonEvent(await state(),fresh,tabId);
+    return s;
+  }catch(e){await command("STOP").catch(()=>{});throw e;}
+}
+function fromPopup(sender){
+  return sender.id===chrome.runtime.id && sender.url===chrome.runtime.getURL("popup.html");
+}
+function fromCourse(sender){
+  return sender.id===chrome.runtime.id && sender.frameId===0 && Number.isInteger(sender.tab?.id)&&!!UH.route(sender.url);
+}
+async function handle(m,sender){
+  switch(m.type){
+    case "GET_STATUS":{
+      if(!fromPopup(sender))throw new Error("Unauthorized popup request.");
+      const s=await sync(await state());
+      return {settings:await prefs(),state:publicState(s)};
+    }
+    case "SET_SETTINGS":{
+      if(!fromPopup(sender))throw new Error("Unauthorized popup request.");
+      const settings=await prefs();
+      if(!UH.validSetting(m.key,m.value))throw new Error("Invalid setting.");
+      settings[m.key]=m.value;
+      await chrome.storage.local.set({settings});
+      let s=await state();
+      if(m.key==="mutePlayback"&&s.enabled)s=await command("SET_MONITOR",{mutePlayback:m.value});
+      return {settings,state:publicState(s)};
+    }
+    case "GET_STORAGE":{
+      if(!fromPopup(sender))throw new Error("Unauthorized storage request.");
+      return {storage:storageView(await savedVideos())};
+    }
+    case "DELETE_VIDEOS":{
+      if(!fromPopup(sender)||m.confirmed!==true)throw new Error("Xác nhận xóa từ popup là bắt buộc.");
+      const result=await deleteVideos(m.ids);
+      return {result,storage:storageView(await savedVideos()),state:publicState(await state())};
+    }
+    case "CLEAN_CACHE":{
+      if(!fromPopup(sender)||m.confirmed!==true)throw new Error("Xác nhận dọn cache từ popup là bắt buộc.");
+      const s=await state();
+      if(s.enabled||s.pending.some(p=>p.state!=="failed"))throw new Error("Stop & Save, chờ các file tải/lưu xong trước khi dọn cache.");
+      if(s.pending.length&&m.discardFailed!==true)throw new Error("Xác nhận bỏ bản ghi tải lỗi trước khi dọn cache.");
+      await ensureOffscreen();
+      const next=await command("CLEAN_CACHE",{discardFailed:m.discardFailed===true});
+      return {result:next.cacheResult,state:publicState(next)};
+    }
+    case "START":{
+      if(!fromPopup(sender))throw new Error("Unauthorized recording request.");
+      return {state:publicState(await sync(await start(m.tabId)))};
+    }
+    case "STOP":{
+      if(!fromPopup(sender))throw new Error("Unauthorized recording request.");
+      lastError="";
+      const s=await state();
+      return {state:publicState(await sync(s.enabled?await command("STOP"):s))};
+    }
+    case "RETRY":{
+      if(!fromPopup(sender))throw new Error("Unauthorized retry request.");
+      const s=await state();
+      return {state:publicState(await sync(s.pending.length?await command("RETRY"):s))};
+    }
+    case "LESSON":{
+      if(!fromCourse(sender))return {};
+      const s=await lessonEvent(await state(),m.lesson,sender.tab.id);
+      await sync(s);return {};
+    }
+    case "ENDED":{
+      if(!fromCourse(sender))return {};
+      const s=await state();
+      if(s.enabled&&s.tabId===sender.tab.id&&s.lessonKey===m.lesson?.key){
+        const next=await command("END",{key:m.lesson.key});
+        await sync(next);
+      }
+      return {};
+    }
+    case "OFFSCREEN_CHANGED":{
+      if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL(OFFSCREEN))return {};
+      await sync(await state());return {};
+    }
+    default:throw new Error("Unknown background command.");
+  }
+}
+chrome.runtime.onMessage.addListener((m,sender,respond)=>{
+  if(m.target!=="background"||sender.id!==chrome.runtime.id)return;
+  queue(()=>handle(m,sender)).then(result=>respond({ok:true,...result}),e=>{
+    lastError=errText(e);
+    console.error("[Udemy_helper]",m.type,lastError);
+    respond({ok:false,error:lastError});
+  });
+  return true;
+});
+chrome.downloads.onChanged.addListener(change=>{
+  if(change.state?.current==="complete"||change.state?.current==="interrupted"){
+    kickDownloads();
+  }
+});
+chrome.tabs.onRemoved.addListener(tabId=>{
+  void queue(async()=>{const s=await state();if(s.enabled&&s.tabId===tabId)await sync(await command("STOP"));}).catch(console.error);
+});
+chrome.tabs.onUpdated.addListener((tabId,change)=>{
+  if(!change.url)return;
+  void queue(async()=>{
+    const s=await state();
+    if(!s.enabled||s.tabId!==tabId)return;
+    const tab=await chrome.tabs.get(tabId);
+    const actual=UH.route(tab.url);
+    if(!actual){await sync(await command("STOP"));return;}
+    if((actual.key||null)!==s.lessonKey){
+      await sync(await lessonEvent(s,{key:actual.key,title:"",ready:false,url:tab.url},tabId));
+    }
+  }).catch(console.error);
+});
+// Reconcile browser downloads if a prior service worker suspended.
+void queue(async()=>{if(await hasOffscreen())await sync(await state());}).catch(console.error);
