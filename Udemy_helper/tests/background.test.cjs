@@ -26,7 +26,7 @@ function setup(){
           if(s.lessonKey!==m.lesson.key)s={...s,lessonKey:m.lesson.key,recording:false,endedKey:null};
           if(m.lesson.ready&&m.number)s={...s,recording:true,recovery:null};
         }
-        if(m.type==="END")s={...s,recording:false,endedKey:m.key};
+        if(m.type==="END")s={...s,recording:false,endedKey:m.key,lastFinish:{key:m.key,clipId:s.clipId??null,ok:s.finishOk!==false}};
         if(m.type==="STOP")s={...s,recording:false,enabled:false,tabId:null,lessonKey:null};
         return {ok:true,state:{...s}};
       }},
@@ -174,4 +174,22 @@ test("a foreign or mismatched download ID cannot finalize recorder data",async()
   const own=t.items.at(-1);own.state="complete";
   await reconcile(t,{...video,state:"downloading",downloadId:own.id});
   assert.equal(t.calls.filter(x=>x.type==="DOWNLOAD_DONE").length,1);
+});
+
+test("destructive Lab setting requires explicit confirmation; default is close",async()=>{
+  const t=setup();
+  assert.equal((await t.send("GET_STATUS")).settings.labExitMode,"close");
+  assert.equal((await t.send("SET_SETTINGS",{key:"labExitMode",value:"end"})).ok,false);
+  assert.equal((await t.send("SET_SETTINGS",{key:"labExitMode",value:"end",confirmed:true})).settings.labExitMode,"end");
+});
+test("workspace finalize requires correct route, respects setting, and returns actual save result",async()=>{
+  const t=setup();
+  await t.send("SET_SETTINGS",{key:"autoNext",value:true});
+  await t.send("START",{tabId:7});
+  const lesson={...t.a,itemKey:"www.udemy.com/test/lecture/1"};
+  assert.equal((await t.send("FINALIZE_WORKSPACE_VIDEO",{lesson},t.course())).finalized,true);
+  assert.equal((await t.send("FINALIZE_WORKSPACE_VIDEO",{lesson:{...lesson,itemKey:"wrong"}},t.course())).ok,false);
+  t.setState({recording:true,finishOk:false});
+  assert.equal((await t.send("FINALIZE_WORKSPACE_VIDEO",{lesson,partial:true},t.course())).finalized,false);
+  assert.equal(t.calls.filter(x=>x.type==="END").at(-1).partial,true);
 });

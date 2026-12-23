@@ -186,3 +186,20 @@ test("offscreen rejects direct capture requests from content scripts and other e
   assert.equal(t.dispatch(m,{id:"foreign",url:"chrome-extension://foreign/background.js"}),undefined);
   assert.equal((await t.send("STATUS")).enabled,false);
 });
+
+test("workspace finalization keeps capture armed, saves partial with explicit status, and permits next lesson",async()=>{
+  const {send}=setup();
+  await send("OPEN",{tabId:1,streamId:"fake"});
+  await send("LESSON",{lesson:a,number:1});
+  const s=await send("END",{key:a.key,partial:true});
+  assert.equal(s.enabled,true);assert.equal(s.recording,false);
+  assert.equal(s.lastFinish.ok,true);assert.match(s.pending[0].filename,/chưa hoàn chỉnh/);
+  const next=await send("LESSON",{lesson:b,number:2});assert.equal(next.recording,true);
+});
+test("empty failed workspace recording reports finalization failure, never pretends saved",async()=>{
+  const {send}=setup({empty:true});
+  await send("OPEN",{tabId:1,streamId:"fake"});
+  await send("LESSON",{lesson:a,number:1});
+  const s=await send("END",{key:a.key,partial:true});
+  assert.equal(s.lastFinish.ok,false);assert.equal(s.pending.length,0);
+});

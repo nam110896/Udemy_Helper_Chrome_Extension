@@ -1,6 +1,6 @@
-# Cài đặt Udemy_helper 1.2.1 (chỉ sau kiểm định)
+# Cài đặt Udemy_helper 1.3.0 (chỉ sau kiểm định)
 
-**Tạm dừng cài đặt:** xem [SECURITY.md](SECURITY.md) về cảnh báo Defender trên bản 1.2.0. Bản 1.2.1 là ứng viên kiểm định; chưa được xác nhận an toàn bằng Defender thực tế. Không bỏ qua cảnh báo antivirus.
+**Tạm dừng cài đặt:** xem [SECURITY.md](SECURITY.md) về cảnh báo Defender trên bản 1.2.0. Bản 1.3.0 là ứng viên kiểm định; chưa được xác nhận an toàn bằng Defender thực tế. Không bỏ qua cảnh báo antivirus.
 
 ## A. Cài mới (không cần Python, Node hay dòng lệnh)
 1. Chỉ tải gói cài đặt chính thức khi đã được kiểm định. Không dùng ZIP đang bị cảnh báo hoặc gói review chưa xác minh.
@@ -15,8 +15,8 @@
 ## B. Cập nhật v1.0.0/v1.1.0 (giữ ID và setting)
 1. Stop & Save và chờ từng file download hoàn thành; nếu file lỗi, retry trước khi update. Sao lưu những video đã lưu nếu cần.
 2. Ở chrome://extensions, kiểm tra thư mục gốc đã load của phiên bản cũ (Details/Inspect tùy Chrome).
-3. Giải nén gói v1.2.1 đã được kiểm định; **chép nội dung vào đúng thư mục extension hiện có**, ghi đè các file code cùng tên. Không Remove extension và Load unpacked ở thư mục khác nếu muốn giữ ID.
-4. Click Reload trên thẻ Udemy_helper ở chrome://extensions. Phiên bản phải hiện 1.2.1.
+3. Giải nén gói v1.3.0 đã được kiểm định; **chép nội dung vào đúng thư mục extension hiện có**, ghi đè các file code cùng tên. Không Remove extension và Load unpacked ở thư mục khác nếu muốn giữ ID.
+4. Click Reload trên thẻ Udemy_helper ở chrome://extensions. Phiên bản phải hiện 1.3.0.
 5. Refresh các tab Udemy. Bật Auto Skip Survey nếu bản cũ đã lưu OFF.
 6. Bộ đếm từng khóa học từ v1.1.0 được giữ khi cập nhật đúng thư mục; chỉ bắt đầu từ 1 với khóa chưa ghi. Video cũ không tự di chuyển hoặc xóa; nếu Chrome còn lịch sử tải và extension ID không đổi, Storage Management có thể nhận diện chúng.
 
@@ -31,6 +31,6 @@ Stop & Save trước, đợi hết download; Remove extension trong chrome://ext
 - Tắt tiếng nhưng file không có tiếng: kiểm tra volume Udemy/tab chưa mute; test Mute Playback trên clip ngắn.
 - Nút Clean Cache/Delete Videos bị khóa: Stop & Save, đợi download xong. Kiểm tra popup lỗi và Chrome Downloads.
 
-- Lab có video: giữ Lab trong sidebar, phát video để ghi. Nếu Udemy yêu cầu hoàn thành Lab hoặc xác nhận kết thúc workspace, hãy xử lý thủ công; extension không tự chọn đáp án hay xác nhận mất dữ liệu.
+- Lab có video: bật Auto Next, chọn Lab Workspace → Đóng X rồi Next, hoặc Kết thúc workspace rồi Next nếu chấp nhận mất công việc Lab sau xác nhận. Video chưa hết và vẫn sẵn sàng sẽ không bị bỏ qua. Mất player kèm cảnh báo ít nhất 3 giây sau khi từng thấy video: lưu partial, đóng X rồi Next. Nếu không chốt được video hoặc không tìm thấy nút Next, xử lý thủ công.
 - Chất lượng: popup báo mức cao nhất được chọn nếu menu player tương thích. Nếu thấy báo không tìm thấy, dùng Settings → Quality trong player; độ phân giải file capture còn phụ thuộc kích thước tab.
 - Khi video pause, badge PAU; khi play, tiếp tục cùng file. Nếu lỗi encoder/capture, extension thử ghi tiếp cùng số thứ tự, giữ đoạn đã lưu. Nếu Chrome yêu cầu quyền, mở popup của đúng tab và bật Record lại. Kiểm tra các file từng phần trước khi xóa cache.

@@ -28,8 +28,11 @@ async function fixture(options={}){
   const quality=el("Quality Auto",{click(){clicks.push("Quality Auto");menuState=2;}});
   const resolutions=(options.resolutions||[]).map(t=>el(t,{click(){clicks.push(t);menuState=0;}}));
   const menu=el("",{attrs:{"data-purpose":"settings-menu"},querySelectorAll(){return menuState===1?[quality]:resolutions;}});
-  const dialog=el("Bạn có chắc chắn muốn thoát không? Nếu bạn thoát, workspace sẽ tắt và mọi công việc sẽ bị mất.");
-  const endWorkspace=el("Kết thúc workspace và thoát");
+  const closeWorkspace=el("X",{attrs:{"aria-label":"Đóng"},click(){clicks.push("X");info.warning=false;}});
+  const endWorkspace=el("Kết thúc workspace và thoát",{click(){clicks.push("Kết thúc workspace và thoát");info.warning=false;}});
+  const dialog=el("Bạn có chắc chắn muốn thoát không? Nếu bạn thoát, workspace sẽ tắt và mọi công việc sẽ bị mất.",{
+    querySelectorAll(){return info.modalButtons?[closeWorkspace,endWorkspace]:[];}
+  });
   const rows=["lecture","quiz","assignment","article","lab"].map((kind,i)=>{
     const link=el(kind,{href:base+kind+"/"+(i+1)});
     const row=el(kind,{attrs:{"data-purpose":"curriculum-item-"+(i+1)},matches(q){return q==="li";},
@@ -59,13 +62,13 @@ async function fixture(options={}){
   const context=vm.createContext({console,URL,TextEncoder,window:win,document:doc,location,HTMLMediaElement:{HAVE_CURRENT_DATA:2},
     getComputedStyle(){return {visibility:"visible"}},MutationObserver:class{observe(){}},performance:{now:()=>now},Date:class extends Date{static now(){return now;}},
     setTimeout(fn){scheduled.push(fn);return scheduled.length;},setInterval(fn){interval=fn;return 1;},
-    chrome:{storage:{local:{async get(){return {settings:{autoSkipNonVideo:options.enabled!==false,autoNext:options.autoNext||false}}}},onChanged:{addListener(fn){changeSettings=fn;}}},
-      runtime:{async sendMessage(m){messages.push(m);return {ok:true};},onMessage:{addListener(fn){listeners.message=fn;}}}}});
+    chrome:{storage:{local:{async get(){return {settings:{autoSkipNonVideo:options.enabled!==false,autoNext:options.autoNext||false,labExitMode:options.labExitMode||"close"}}}},onChanged:{addListener(fn){changeSettings=fn;}}},
+      runtime:{async sendMessage(m){messages.push(m);return m.type==="FINALIZE_WORKSPACE_VIDEO"?{ok:true,finalized:!info.failSave}:{ok:true};},onMessage:{addListener(fn){listeners.message=fn;}}}}});
   vm.runInContext(src("shared.js"),context);vm.runInContext(src("content.js"),context);
   await Promise.resolve();await Promise.resolve();
   async function step(ms=800){now+=ms;interval();const pending=scheduled;scheduled=[];for(const fn of pending)fn();for(let i=0;i<5;i++)await Promise.resolve();}
   function snapshot(){let result;listeners.message({target:"content",type:"GET_LESSON"},{},r=>result=r);return result;}
-  return {context,clicks,messages,video,rows,step,snapshot,navigate(newUrl,newInfo){url=newUrl;info={video:false,...newInfo};skip=info.skip?el(info.skip):null;},settings(v){changeSettings({settings:{newValue:{autoSkipNonVideo:v}}},"local");}};
+  return {context,clicks,messages,video,rows,step,snapshot,change(v){Object.assign(info,v);},navigate(newUrl,newInfo){url=newUrl;info={video:false,...newInfo};skip=info.skip?el(info.skip):null;},settings(v){changeSettings({settings:{newValue:{autoSkipNonVideo:v}}},"local");}};
 }
 test("route kinds and unique item keys, while recorder key remains null on non-video",async()=>{
   const {context}=await fixture();
@@ -159,4 +162,53 @@ test("Lab warning about loss of workspace never auto-confirms or exits",async()=
   assert.equal(f.snapshot().nonVideo,null);
   assert.equal(f.snapshot().skip.state,"workspace-warning");
   assert.deepEqual(f.clicks,[]);
+});
+
+test("ended Lab modal: finalize then close X and click next, once",async()=>{
+  const f=await fixture({url:base+"lab/42",video:true,next:true,autoNext:true,modalButtons:true});
+  for(let i=0;i<8;i++)await f.step();
+  f.video.ended=true;f.change({warning:true});
+  for(let i=0;i<8;i++)await f.step();
+  assert.deepEqual(f.clicks,["X","Next lecture"]);
+  const m=f.messages.filter(m=>m.type==="FINALIZE_WORKSPACE_VIDEO");
+  assert.equal(m.length,1);assert.equal(m[0].partial,false);
+  assert.equal(m[0].lesson.paused,true);
+});
+test("explicit end mode clicks only the exact destructive button after finalized video",async()=>{
+  const f=await fixture({url:base+"lab/42",video:true,next:true,autoNext:true,modalButtons:true,labExitMode:"end"});
+  for(let i=0;i<8;i++)await f.step();
+  f.video.ended=true;f.change({warning:true});
+  for(let i=0;i<8;i++)await f.step();
+  assert.deepEqual(f.clicks,["Kết thúc workspace và thoát","Next lecture"]);
+});
+test("lost player with recognized workspace dialog waits, finalizes partial and navigates",async()=>{
+  const f=await fixture({url:base+"lecture/42",video:true,next:true,autoNext:true,modalButtons:true,labExitMode:"end"});
+  for(let i=0;i<8;i++)await f.step();
+  f.change({video:false,warning:true});
+  await f.step();await f.step();
+  assert.deepEqual(f.clicks,[]);
+  assert.equal(f.snapshot().paused,true);
+  for(let i=0;i<8;i++)await f.step();
+  assert.deepEqual(f.clicks,["X","Next lecture"]);
+  assert.equal(f.messages.find(m=>m.type==="FINALIZE_WORKSPACE_VIDEO").partial,true);
+});
+test("an unfinished visible paused video only closes warning, never finalizes or moves next",async()=>{
+  const f=await fixture({url:base+"lab/42",video:true,next:true,autoNext:true,modalButtons:true,labExitMode:"end"});
+  for(let i=0;i<8;i++)await f.step();
+  f.video.paused=true;f.change({warning:true});
+  for(let i=0;i<8;i++)await f.step();
+  assert.deepEqual(f.clicks,["X"]);
+  assert.equal(f.messages.some(m=>m.type==="FINALIZE_WORKSPACE_VIDEO"),false);
+});
+test("unknown blank player, manual mode, or failing save does not navigate",async()=>{
+  const unknown=await fixture({url:base+"lab/42",warning:true,video:false,next:true,autoNext:true,modalButtons:true});
+  for(let i=0;i<10;i++)await unknown.step();
+  assert.deepEqual(unknown.clicks,[]);
+  for(const opts of [{labExitMode:"manual"},{failSave:true}]){
+    const f=await fixture({url:base+"lab/42",video:true,next:true,autoNext:true,modalButtons:true,...opts});
+    for(let i=0;i<8;i++)await f.step();
+    f.video.ended=true;f.change({warning:true});
+    for(let i=0;i<8;i++)await f.step();
+    assert.deepEqual(f.clicks,[]);
+  }
 });

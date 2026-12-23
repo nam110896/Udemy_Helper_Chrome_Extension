@@ -19,6 +19,10 @@ The extension retains user-authorized recording, local MP4/WebM storage, and exp
 
 This is a source-level security review, not a Windows runtime test, certification, or guarantee. Chrome/Windows end-to-end behaviors (including actual sender URL and download metadata) still require verification. No clean antivirus result is available in this build environment.
 
+## 1.3.0 workspace update
+
+Version 1.3.0 preserves the security restrictions above. Adds an explicit, default-off destructive workspace exit choice (user must confirm data loss), guarded by local recording finalization and route/clip validation. The default only closes the recognized warning and attempts normal course navigation. The 47/47 simulated tests now include workspace exit and save failure. No Microsoft/Windows Defender clearance is available for this revision either.
+
 ## External verification
 
 Submit the original detected file/hash and, separately, the review candidate to [Microsoft Security Intelligence file submission](https://www.microsoft.com/en-us/wdsi/filesubmission) for analysis. Sign in as needed, give the detection name, affected path and original hash, and describe the suspected incorrect detection without claiming certainty. The candidate archive is intended only for security analysis until cleared. Do not restore or download blocked files to bypass the warning. Follow Microsoft guidance and wait for analyst results before recommending installation.

@@ -6,7 +6,7 @@
   let settings = {...defaults}, settingsReady=false;
   let subtitleTask=null, qualityTask=null, lastPlaying=null, resumePending=null;
   let currentKey = null, currentItemKey=null, routeSince = 0, lastSignature = "";
-  let skipTask=null, labClip=1, labEndedMedia=null;
+  let skipTask=null, labClip=1, labEndedMedia=null, workspaceTask=null, seenWorkspaceMedia=false;
   let endedKey = null, nextKey = null, inFlightNext = false;
   let video = null, tickTimer, surveyLast = 0, mediaEpoch = 0, priorMedia = null;
   const popupAttempts = new WeakMap();
@@ -77,7 +77,7 @@
     // Do not attach the old player's lingering video to the new lecture URL.
     priorMedia = currentItemKey && video ? {video,src:video.currentSrc||video.src,epoch:mediaEpoch,time:video.currentTime} : priorMedia;
     currentKey=key;currentItemKey=itemKey;routeSince=performance.now();endedKey=null;nextKey=null;lastSignature="";
-    subtitleTask=null;qualityTask=null;lastPlaying=null;resumePending=null;skipTask=null;labClip=1;labEndedMedia=null;
+    subtitleTask=null;qualityTask=null;lastPlaying=null;resumePending=null;skipTask=null;labClip=1;labEndedMedia=null;workspaceTask=null;seenWorkspaceMedia=false;
   }
   function confirmedMedia() {
     if (!video || performance.now()-routeSince<450) return false;
@@ -95,12 +95,13 @@
   function snapshot() {
     const r = route(location.href);
     const nonVideo=nonVideoKind(r);
-    const videoReady=!!(r?.key && !nonVideo && confirmedMedia() && !video.ended && video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA);
+    const workspaceBlocked=!!workspaceExitDialog()||!!workspaceTask?.finalized;
+    const videoReady=!!(r?.key && !nonVideo && !workspaceBlocked && confirmedMedia() && !video.ended && video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA);
     // Try highest quality before starting the recorder, but never wait forever
     // when the user's layout has no quality controls.
     const ready=videoReady&&!!qualityTask&&qualityTask.state!=="searching";
     return {key:r?.key||null,itemKey:r?.itemKey||null,clipId:r?.kind==="lab"?String(labClip):null,title:lessonTitle(r),courseTitle:courseTitle(r),ready,videoReady,nonVideo,url:location.href,
-      paused:!!(r?.key&&video?.paused),ended:!!(r?.key&&confirmedMedia()&&video?.ended),
+      paused:!!(r?.key&&(workspaceBlocked||video?.paused)),ended:!!(r?.key&&confirmedMedia()&&video?.ended),
       quality:qualityTask?{state:qualityTask.state,height:qualityTask.height||null,message:qualityTask.message}:null,
       skip:skipTask?{kind:skipTask.kind,state:skipTask.state,message:skipTask.message}:null,
       subtitle:subtitleTask?{language:subtitleTask.lang,state:subtitleTask.state,message:subtitleTask.message}:null};
@@ -238,11 +239,111 @@
       else if(row.hasAttribute("data-uh-nonvideo"))row.removeAttribute("data-uh-nonvideo");
     }
   }
-  function workspaceExitWarning(){
-    return [...document.querySelectorAll('[role="dialog"],[aria-modal="true"],[data-purpose*="workspace-exit" i]')].some(el=>{
+  function workspaceExitDialog(){
+    return [...document.querySelectorAll('[role="dialog"],[aria-modal="true"],[data-purpose*="workspace-exit" i]')].find(el=>{
       const t=norm(el.textContent);
-      return visible(el)&&/workspace/.test(t)&&/(?:will be lost|work will be lost|lose your work|công việc sẽ bị mất|mọi công việc sẽ bị mất|kết thúc workspace và thoát|end workspace and exit)/.test(t);
-    });
+      return visible(el)&&/workspace/.test(t)&&/(?:will be lost|lose your work|công việc sẽ bị mất|kết thúc workspace và thoát|end workspace and exit)/.test(t);
+    })||null;
+  }
+  function workspaceExitWarning(){return !!workspaceExitDialog();}
+  function workspaceButton(dialog,destructive){
+    const buttons=[...dialog.querySelectorAll('button,[role="button"]')].filter(clickable);
+    if(destructive)return buttons.find(b=>[label(b),norm(b.textContent)].some(t=>/^(?:kết thúc workspace và thoát|end workspace and exit|end workspace & exit)$/.test(t)))||null;
+    // Prefer the actual X close control, then the explicit Cancel button.
+    return buttons.find(b=>/^(?:close(?: dialog| modal)?|đóng|×|✕|x)$/.test(label(b))||
+      /^(?:modal-close|close-modal|close-dialog|workspace-exit-close)$/.test(b.getAttribute("data-purpose")||""))||
+      buttons.find(b=>/^(?:cancel|hủy|huỷ|hủy bỏ)$/.test(label(b)))||null;
+  }
+  function mediaEnded(){
+    return !!(video&&confirmedMedia()&&(video.ended||
+      (video.paused&&Number.isFinite(video.duration)&&video.duration>0&&video.currentTime>=video.duration-0.15)));
+  }
+  function workspaceStatus(state,message){
+    skipTask={kind:"lab",state,message};
+  }
+  async function handleWorkspace(r,dialog){
+    if(!r?.key||!settings.autoNext||settings.labExitMode==="manual"){
+      workspaceStatus("workspace-warning","Workspace đang mở. Auto Next hoặc xử lý Lab tự động đang tắt.");
+      return;
+    }
+    if(!workspaceTask)workspaceTask={key:r.key,clipId:r.kind==="lab"?String(labClip):null,opened:Date.now(),stage:"waiting",finalized:false,busy:false};
+    const task=workspaceTask;
+    if(task.busy||task.stage==="blocked")return;
+    if(task.stage==="next-clicked"){
+      workspaceStatus("workspace-warning","Udemy yêu cầu xác nhận lại khi chuyển bài. Hãy xử lý thủ công; không tự click lặp.");
+      return;
+    }
+    if(task.stage==="dismissed-active"||task.stage==="closed"||task.stage==="confirmed"){
+      // A dialog that refuses to close, or reappears after an action, must
+      // not cause repeated clicks or accidental workspace destruction.
+      workspaceStatus("workspace-warning","Workspace chưa đóng; cần xử lý thủ công nếu hộp thoại không biến mất.");
+      return;
+    }
+    const finished=endedKey===r.key||mediaEnded();
+    const playable=!!(video&&confirmedMedia()&&video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA&&!video.ended);
+    const blank=!playable&&seenWorkspaceMedia;
+    if(!finished&&!blank){
+      task.blankSince=null;
+      // Never skip a current unfinished or not-yet-loaded video. Close the
+      // modal without terminating the workspace, then resume normal tracking.
+      const close=workspaceButton(dialog,false);
+      if(playable&&close){
+        task.stage="dismissed-active";
+        workspaceStatus("workspace-warning","Đã đóng cảnh báo; tiếp tục video hiện tại.");
+        close.click();
+      }else workspaceStatus("workspace-warning","Chưa xác định video đã hết; chờ player hoặc thao tác thủ công.");
+      return;
+    }
+    // An absent player may be a transient UI change. Require an already
+    // observed video and a continuous 3-second missing-player interval.
+    if(!finished){
+      task.blankSince??=Date.now();
+      if(Date.now()-task.blankSince<3000){
+        workspaceStatus("waiting","Không thấy video; tạm dừng ghi và kiểm tra lại…");return;
+      }
+    }else task.blankSince=null;
+    // If the player disappeared before a verified end, always close X, even
+    // when the user opted into destructive exit for completed videos.
+    const destructive=finished&&settings.labExitMode==="end";
+    const button=workspaceButton(dialog,destructive)||workspaceButton(dialog,false);
+    if(!button){workspaceStatus("workspace-warning","Không tìm thấy nút đóng/kết thúc đã nhận diện.");return;}
+    task.busy=true;
+    workspaceStatus("saving","Đang chốt video trước khi chuyển bài…");
+    try{
+      const result=await send("FINALIZE_WORKSPACE_VIDEO",{lesson:snapshot(),partial:!finished});
+      if(workspaceTask!==task||route(location.href)?.itemKey!==r.itemKey)return;
+      if(!result?.ok||result.finalized!==true){
+        task.stage="blocked";
+        workspaceStatus("workspace-warning","Chưa chốt được file video; kiểm tra lỗi ghi trước khi thoát.");
+        return;
+      }
+      task.finalized=true;
+      endedKey=r.key;
+      if(r.kind==="lab"){labEndedMedia=video?{video,src:video.currentSrc||video.src,epoch:mediaEpoch,time:video.currentTime}:seenWorkspaceMedia||null;}
+      // Re-evaluate consent, route, and exact dialog after asynchronous save.
+      if(!settings.autoNext||settings.labExitMode==="manual"||workspaceExitDialog()!==dialog||!clickable(button))return;
+      if(destructive&&settings.labExitMode!=="end")return;
+      const confirmed=destructive&&button===workspaceButton(dialog,true);
+      task.stage=confirmed?"confirmed":"closed";task.actionAt=Date.now();
+      workspaceStatus("waiting",confirmed?"Đã yêu cầu kết thúc workspace; chờ bài tiếp theo.":"Đã chốt video; đóng cửa sổ workspace.");
+      button.click();
+    }finally{task.busy=false;schedule();}
+  }
+  function continueAfterWorkspace(r){
+    const task=workspaceTask;if(!task)return false;
+    if(task.stage==="dismissed-active"||task.stage==="waiting"&&!task.finalized&&!task.busy){
+      workspaceTask=null;skipTask=null;return false;
+    }
+    if(task.stage==="blocked"||task.busy||!task.finalized)return true;
+    if(!settings.autoNext||settings.labExitMode==="manual"||task.stage==="next-clicked")return true;
+    if(Date.now()-(task.actionAt||0)<500)return true;
+    // Only normal curriculum controls; no generic task/quiz button and no
+    // forced URL. If the site refuses the navigation, do not loop.
+    const button=nextCurriculumLink(r)||nextButton();
+    if(!button){workspaceStatus("workspace-warning","Đã chốt video; không thấy nút bài tiếp theo, hãy chuyển thủ công.");return true;}
+    task.stage="next-clicked";nextKey=r.key;
+    workspaceStatus("waiting","Đã chốt video; đang chuyển bài tiếp theo.");
+    button.click();return true;
   }
   function safeNonVideoNext(r){
     // Do not use generic Next / Continue inside quiz questions or assignment
@@ -571,7 +672,7 @@
       button.click();
     } finally { inFlightNext = false; }
   }
-  const onEnded = () => { if (video?.ended) void ended(); };
+  const onEnded = () => { if (video?.ended&&!workspaceExitWarning()) void ended(); else schedule(); };
   const onMediaLoad = () => {mediaEpoch++;schedule();};
   function bindVideo(next) {
     if (next === video) return;
@@ -606,25 +707,29 @@
     bindVideo(playerVideo());
     // A successive instructional video can be loaded inside the same Lab URL.
     // Only reopen the segment after the previous tutorial genuinely ended.
-    if(r.kind==="lab"&&labEndedMedia&&video&&!video.ended&&video.readyState>=1&&
+    if(!workspaceExitWarning()&&r.kind==="lab"&&labEndedMedia&&video&&!video.ended&&video.readyState>=1&&
         (video!==labEndedMedia.video||(video.currentSrc||video.src)!==labEndedMedia.src||
          (labEndedMedia.time>3&&video.currentTime<2&&mediaEpoch!==labEndedMedia.epoch))){
-      labClip++;endedKey=null;nextKey=null;labEndedMedia=null;qualityTask=null;subtitleTask=null;skipTask=null;lastSignature="";
+      labClip++;endedKey=null;nextKey=null;labEndedMedia=null;qualityTask=null;subtitleTask=null;skipTask=null;workspaceTask=null;seenWorkspaceMedia=false;lastSignature="";
     }
     if(video&&!video.paused&&!video.ended&&key)lastPlaying={video,key,at:Date.now()};
+    if(!workspaceExitWarning()&&key&&confirmedMedia()&&video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA&&!video.ended)seenWorkspaceMedia={video,src:video.currentSrc||video.src,epoch:mediaEpoch,time:video.currentTime};
     publish();
     if(!settingsReady)return;
+    const workspace=workspaceExitDialog();
+    if(workspace){
+      // Do not open quality/caption menus or click underlying content while
+      // a real workspace warning is taking over the page.
+      void handleWorkspace(r,workspace);
+      return;
+    }
+    if(continueAfterWorkspace(r))return;
+    if(skipTask?.state==="workspace-warning")skipTask=null;
     const dialogs=surveyDialogs();
     dismissSurveys(dialogs);
     resumeIfNeeded(dialogs);
     optionalPromos();
     hideCurriculum();
-    if(r.kind==="lab"&&workspaceExitWarning()){
-      // No destructive exit, auto-answer or submission. A person must decide.
-      skipTask={kind:"lab",state:"workspace-warning",message:"Lab workspace đang mở; không tự kết thúc hoặc nộp đáp án."};
-      return;
-    }
-    if(r.kind==="lab"&&skipTask?.state==="workspace-warning")skipTask=null;
     const kind=nonVideoKind(r);
     if(kind){
       void maybeSkipNonVideo(r,kind,dialogs);

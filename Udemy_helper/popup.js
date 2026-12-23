@@ -30,11 +30,13 @@ function render(){
   for(const key of switches){$(key).checked=!!activeSettings[key];$(key).disabled=busy||!activeState;}
   $("subtitle").value=activeSettings.subtitle==="vi"?"vi":"en";
   $("subtitle").disabled=busy||!activeState;
+  $("labExitMode").value=activeSettings.labExitMode||"close";
+  $("labExitMode").disabled=busy||!activeState||!!confirmation;
   $("qualityStatus").textContent=onCourse&&!nonVideoInfo?(qualityInfo?.message||"Đang chọn độ phân giải cao nhất…"):"Tự chọn độ phân giải khi mở video.";
   $("qualityStatus").className="subtitle-status "+(qualityInfo?.state||"");
   $("subtitleStatus").textContent=onCourse&&!nonVideoInfo?(subtitleInfo?.message||"Đang kiểm tra phụ đề..."):"Tự chọn phụ đề khi mở bài video.";
   $("skipStatus").hidden=!onCourse||(!nonVideoInfo&&!skipInfo);
-  $("skipStatus").textContent=activeSettings.autoSkipNonVideo?(skipInfo?.message||"Đang kiểm tra bài không có video…"):"Auto Skip Non-Video đang tắt.";
+  $("skipStatus").textContent=skipInfo?.kind==="lab"?skipInfo.message:activeSettings.autoSkipNonVideo?(skipInfo?.message||"Đang kiểm tra bài không có video…"):"Auto Skip Non-Video đang tắt.";
   $("subtitleStatus").className="subtitle-status "+(subtitleInfo?.state||"");
   $("dot").className="dot "+(s.phase==="paused"?"wait":s.recording?"live":s.enabled?"wait":onCourse?"ready":"");
   $("state").textContent=busy?"Đang xử lý...":s.phase==="paused"?"Ghi đã tạm dừng":s.phase==="recovering"?"Đang khôi phục ghi":s.recording?"Đang ghi":s.enabled?"Chờ video phát":onCourse?"Sẵn sàng":"Không phải bài học Udemy";
@@ -63,7 +65,7 @@ function render(){
   $("openFolder").disabled=busy;
   $("storageStatus").textContent=s.enabled?"Đang ghi":downloading.length?"Đang lưu":"";
   $("confirmPanel").hidden=!confirmation;
-  $("acceptConfirm").disabled=locked;
+  $("acceptConfirm").disabled=confirmation?.type==="SET_SETTINGS"?busy||!activeState:locked;
   $("cancelConfirm").disabled=busy;
   $("storageResult").hidden=!storageResult;
   $("storageResult").textContent=storageResult;
@@ -110,6 +112,14 @@ async function perform(type,extra={}){
   finally{busy=false;render();void poll();void pollStorage();}
 }
 for(const key of switches)$(key).addEventListener("change",()=>void perform("SET_SETTINGS",{key,value:$(key).checked}));
+$("labExitMode").addEventListener("change",()=>{
+  const value=$("labExitMode").value;
+  if(value!=="end"){void perform("SET_SETTINGS",{key:"labExitMode",value});return;}
+  confirmation={type:"SET_SETTINGS",key:"labExitMode",value};
+  $("confirmTitle").textContent="Cho phép tự kết thúc workspace?";
+  $("confirmText").textContent="Sau khi chốt video, Udemy có thể hủy mọi công việc chưa lưu trong Lab. Chỉ bật nếu bạn chấp nhận mất dữ liệu thực hành.";
+  render();$("cancelConfirm").focus();
+});
 $("subtitle").addEventListener("change",()=>void perform("SET_SETTINGS",{key:"subtitle",value:$("subtitle").value}));
 $("record").addEventListener("change",()=>void perform($("record").checked?"START":"STOP",{tabId}));
 $("stop").addEventListener("click",()=>void perform("STOP"));
@@ -144,7 +154,7 @@ $("acceptConfirm").addEventListener("click",()=>{
   const c=confirmation;
   if(!c)return;
   confirmation=null;
-  void perform(c.type,{confirmed:true,ids:c.ids,discardFailed:c.discardFailed===true});
+  void perform(c.type,c.type==="SET_SETTINGS"?{confirmed:true,key:c.key,value:c.value}:{confirmed:true,ids:c.ids,discardFailed:c.discardFailed===true});
 });
 render();void poll();void pollStorage();
 setInterval(poll,1100);setInterval(pollStorage,5000);

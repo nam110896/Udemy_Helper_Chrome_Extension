@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 — workspace exit flow (security review candidate)
+- Add Lab Workspace setting: close X then Next (default), end workspace then Next (explicit data-loss consent), or manual.
+- Pause recorder while recognized workspace dialog overlays the lesson; finalize and queue before navigating. Keep recording capture armed for subsequent lesson.
+- If a previously observed player disappears for at least three seconds under the recognized dialog, finalize as partial and close X then Next. Do not skip an unfinished playable/paused video or unknown blank page.
+- Fix asynchronous save acknowledgment, route/clip validation, one-click guards and explicit blocked states on save failure.
+- 47/47 passing simulated tests. No live Udemy/Windows Defender verification. Retains 1.2.1 security restrictions and review status.
+
 ## 1.2.1 — security review candidate, not cleared by antivirus
 - Reported Microsoft Defender detection `Trojan:Script/Ulthar.A!ml` on background.js in v1.2.0; do not install the flagged archive.
 - Restrict the download dispatcher to same-extension local blob URLs and generated MP4/WebM paths; reject remote URLs, foreign blobs and filesystem traversal.

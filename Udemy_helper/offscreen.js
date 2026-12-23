@@ -1,7 +1,7 @@
 /* Offscreen owns all media resources. It communicates only through runtime messages. */
 "use strict";
 let capture = null, segment = null, error = "", lastSaved = "", cacheResult = null;
-let reconnect=null,recoveryTimer=null,recoveryMessage="";
+let reconnect=null,recoveryTimer=null,recoveryMessage="",lastFinish=null;
 const MAX_RETRIES=3;
 let pending = new Map();
 let serial = Promise.resolve();
@@ -19,7 +19,7 @@ function status() {
     recording:!!segment,phase:paused?"paused":segment?"recording":capture?.recovery||reconnect?"recovering":capture?"waiting":"idle",
     recordedMs,startedAt:segment?.startedAt||null,mime:segment?.recorder.mimeType||null,error,lastSaved,
     recovery:capture?.recovery||null,reconnect,recoveryMessage,
-    mutePlayback:!!(capture?.mutePlayback??reconnect?.mutePlayback),cacheResult,
+    mutePlayback:!!(capture?.mutePlayback??reconnect?.mutePlayback),cacheResult,lastFinish,
     pending:[...pending.values()].map(({token,filename,url,downloadId,state,problem})=>({token,filename,url,downloadId,state,problem}))};
 }
 function notify(){chrome.runtime.sendMessage({target:"background",type:"OFFSCREEN_CHANGED"}).catch(()=>{});}
@@ -76,7 +76,7 @@ async function openCapture({tabId,streamId,mutePlayback=false,resume=null}) {
       clipId:resume?.clipId??null,retryCount:resume?.attempts??0,recovery:resume&&Number.isInteger(resume.number)?{...resume,retryAt:0}:null,last:null,lastLesson:null};
     reconnect=null;stopRecoveryTimer();
     if(resume){recoveryMessage="Đã kết nối lại; chờ video phát tiếp.";if(capture.recovery)scheduleRecovery();}
-    else recoveryMessage="";
+    else {recoveryMessage="";lastFinish=null;}
     for (const track of stream.getTracks()) track.addEventListener("ended",()=>{
       void enqueue(async()=>{
         if(capture?.stream!==stream)return;
@@ -155,6 +155,7 @@ async function finishSegment() {
   const part=segment;
   if (!part) return;
   segment=null;
+  lastFinish={key:part.lesson.key,clipId:part.lesson.clipId??null,ok:false};
   try {
     // stop event follows the final dataavailable event.
     if (part.recorder.state !== "inactive") part.recorder.stop();
@@ -175,6 +176,7 @@ async function finishSegment() {
     const url=URL.createObjectURL(file.slice(0,file.size,mime));
     pending.set(part.token,{token:part.token,filename,url,storageName:part.storageName,
       state:"queued",downloadId:null,problem:""});
+    lastFinish.ok=true;
   } catch(e) {
     error=message(e);
     await part.writer.abort().catch(()=>{});
@@ -306,6 +308,7 @@ async function handle(m) {
       if(reconnect?.key===m.key){reconnect=null;stopRecoveryTimer();recoveryMessage="Bài đã kết thúc, không tự kết nối lại.";}
       if (capture?.lessonKey===m.key) {
         capture.endedKey=m.key;capture.recovery=null;stopRecoveryTimer();
+        if(m.partial===true&&segment)segment.failure||="Player biến mất khi cảnh báo workspace xuất hiện; đoạn này có thể chưa đầy đủ.";
         await finishSegment();
       }
       return status();

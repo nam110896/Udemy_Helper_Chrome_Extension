@@ -273,6 +273,7 @@ async function handle(m,sender){
       if(!fromPopup(sender))throw new Error("Unauthorized popup request.");
       const settings=await prefs();
       if(!UH.validSetting(m.key,m.value))throw new Error("Invalid setting.");
+      if(m.key==="labExitMode"&&m.value==="end"&&m.confirmed!==true)throw new Error("Phải xác nhận nguy cơ mất công việc trong Lab.");
       settings[m.key]=m.value;
       await chrome.storage.local.set({settings});
       let s=await state();
@@ -316,6 +317,25 @@ async function handle(m,sender){
       if(!fromCourse(sender))return {};
       const s=await lessonEvent(await state(),m.lesson,sender.tab.id);
       await sync(s);return {};
+    }
+    case "FINALIZE_WORKSPACE_VIDEO":{
+      if(!fromCourse(sender))throw new Error("Unauthorized workspace request.");
+      const actual=UH.route((await chrome.tabs.get(sender.tab.id)).url);
+      const lesson=m.lesson;
+      if(!actual?.key||lesson?.key!==actual.key||lesson.itemKey!==actual.itemKey)throw new Error("Bài đã chuyển trong lúc chốt video.");
+      const settings=await prefs();
+      if(!settings.autoNext||settings.labExitMode==="manual")return {finalized:false};
+      const s=await state();
+      if(!s.enabled||s.tabId!==sender.tab.id)return {finalized:true};
+      if(s.lessonKey!==actual.key||(s.clipId!=null&&s.clipId!==lesson.clipId))return {finalized:false};
+      // END keeps the user-enabled tab capture armed for the next lecture.
+      // The recorder reports success only after the file is closed and queued.
+      const next=await command("END",{key:actual.key,partial:m.partial===true});
+      await sync(next);
+      const finish=next.lastFinish;
+      const relevant=finish?.key===actual.key&&(finish.clipId??null)===(lesson.clipId??null);
+      const finalized=!next.recording&&(relevant?finish.ok===true:!s.recording);
+      return {finalized};
     }
     case "ENDED":{
       if(!fromCourse(sender))return {};

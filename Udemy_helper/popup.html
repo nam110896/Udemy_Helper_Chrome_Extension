@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Udemy_helper</title><link rel="stylesheet" href="popup.css"></head>
 <body>
-<header><div><h1>Udemy<span>_helper</span></h1><p>Trợ lý học tập</p></div><span class="version">v1.2.1</span></header>
+<header><div><h1>Udemy<span>_helper</span></h1><p>Trợ lý học tập</p></div><span class="version">v1.3.0</span></header>
 <main>
   <section class="status" aria-live="polite">
     <div class="status-head"><span id="dot" class="dot"></span><strong id="state">Đang kiểm tra...</strong><span id="clock" class="clock">—</span></div>
@@ -14,6 +14,11 @@
     <label class="switch-row"><span><strong>Auto Next</strong><small>Chuyển bài khi video kết thúc</small></span><input type="checkbox" id="autoNext" role="switch"></label>
     <label class="switch-row"><span><strong>Auto Skip Non-Video</strong><small>Bỏ qua Quiz, Assignment, bài đọc độc lập</small></span><input type="checkbox" id="autoSkipNonVideo" role="switch"></label>
     <label class="switch-row"><span><strong>Video-only Sidebar</strong><small>Ẩn Quiz, Assignment, bài đọc; giữ Lab có thể có video</small></span><input type="checkbox" id="hideNonVideo" role="switch"></label>
+    <div class="subtitle-row">
+      <label for="labExitMode"><strong>Lab Workspace</strong></label>
+      <select id="labExitMode"><option value="close">Đóng X rồi Next (mặc định)</option><option value="end">Kết thúc workspace rồi Next</option><option value="manual">Xử lý thủ công</option></select>
+      <small class="subtitle-status">Sau khi chốt video; kết thúc workspace có thể mất bài thực hành.</small>
+    </div>
     <p id="skipStatus" class="subtitle-status" hidden aria-live="polite"></p>
     <label class="switch-row"><span><strong>Auto Skip Survey</strong><small>Bỏ qua khảo sát tiếng Việt / Anh</small></span><input type="checkbox" id="autoSkipSurvey" role="switch"></label>
     <label class="switch-row"><span><strong>Ẩn quảng cáo gói học</strong><small>Chỉ banner / popup quảng bá tùy chọn</small></span><input type="checkbox" id="hideSubscription" role="switch"></label>

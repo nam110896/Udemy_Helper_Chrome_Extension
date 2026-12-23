@@ -1,7 +1,7 @@
 /* Shared pure utilities; no privileged Chrome APIs. */
 (() => {
   "use strict";
-  const defaults=Object.freeze({autoNext:false,autoSkipSurvey:true,autoSkipNonVideo:true,hideNonVideo:true,hideSubscription:true,subtitle:"en",mutePlayback:false});
+  const defaults=Object.freeze({autoNext:false,autoSkipSurvey:true,autoSkipNonVideo:true,hideNonVideo:true,hideSubscription:true,subtitle:"en",mutePlayback:false,labExitMode:"close"});
   function route(input){
     try {
       const url=new URL(input);
@@ -90,6 +90,7 @@
   }
   function validSetting(key,value){
     if(!Object.prototype.hasOwnProperty.call(defaults,key))return false;
+    if(key==="labExitMode")return ["close","end","manual"].includes(value);
     return key==="subtitle"?value==="en"||value==="vi":typeof value==="boolean";
   }
   function managedDownload(item,extensionId){
