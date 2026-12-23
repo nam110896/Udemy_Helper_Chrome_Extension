@@ -2,7 +2,7 @@
    Not a real Udemy browser. Deliberately no npm dependencies. */
 const test=require("node:test"),assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const src=f=>fs.readFileSync(path.join(__dirname,"..",f),"utf8");
-async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,alreadyOpen=false,noButton=false,englishText="English [Auto]",viText="Vietnamese (Auto-generated)",offText="Off"}={}){
+async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,alreadyOpen=false,sticky=false,noExpanded=false,noButton=false,englishText="English [Auto]",viText="Vietnamese (Auto-generated)",offText="Off"}={}){
   let now=1000,interval,scheduled=[],open=alreadyOpen,chosen=null,survey=false,played=0;
   const listeners={},clicks=[];
   function el(text,extra={}){
@@ -18,11 +18,11 @@ async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,already
   const courseEnd=el("Hỏi tôi khi kết thúc khóa học",{click(){clicks.push(this.textContent);survey=false;}});
   const rating=el("Bạn hiện sẽ xếp hạng trải nghiệm của mình về khóa học này ở mức nào? Chọn xếp hạng Hỏi tôi sau Hỏi tôi khi kết thúc khóa học",
     {querySelectorAll(){return [later,courseEnd];}});
-  const english=el(englishText,{click(){chosen="en";open=false;clicks.push(this.textContent)}});
-  const vietnamese=el(viText,{click(){chosen="vi";open=false;clicks.push(this.textContent)}});
-  const off=el(offText,{click(){chosen="off";open=false;clicks.push(this.textContent)}});
-  const menu=el("",{attrs:{"data-purpose":"captions-menu"},contains(el){return [english,vietnamese,off].includes(el)},querySelectorAll(){return [...(hasEnglish?[english]:[]),...(hasVietnamese?[vietnamese]:[]),off]}});
-  const button=el("Captions",{getAttribute(name){if(name==="aria-expanded")return String(open);if(name==="aria-controls")return "cc-menu";return null;},
+  const english=el(englishText,{click(){chosen="en";open=sticky;clicks.push(this.textContent)}});
+  const vietnamese=el(viText,{click(){chosen="vi";open=sticky;clicks.push(this.textContent)}});
+  const off=el(offText,{click(){chosen="off";open=sticky;clicks.push(this.textContent)}});
+  const menu=el("",{dispatchEvent(event){if(event.key==="Escape"){open=false;clicks.push("Escape");}},attrs:{"data-purpose":"captions-menu"},contains(el){return [english,vietnamese,off].includes(el)},querySelectorAll(){return [...(hasEnglish?[english]:[]),...(hasVietnamese?[vietnamese]:[]),off]}});
+  const button=el("Captions",{getAttribute(name){if(name==="aria-expanded")return noExpanded?null:String(open);if(name==="aria-controls")return "cc-menu";return null;},
     click(){open=!open;clicks.push("toggle captions")}});
   const doc={documentElement:{},addEventListener(name,fn){listeners["doc"+name]=fn;},getElementById(id){return id==="cc-menu"&&open?menu:null;},
     querySelector(){return null;},
@@ -34,7 +34,7 @@ async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,already
       return [];
     }};
   const win={addEventListener(){}};win.top=win;
-  const context=vm.createContext({console,URL,TextEncoder,window:win,document:doc,
+  const context=vm.createContext({KeyboardEvent:class{constructor(type,data){Object.assign(this,data)}},console,URL,TextEncoder,window:win,document:doc,
     location:{href:"https://www.udemy.com/course/test/learn/lecture/1",hostname:"www.udemy.com"},
     HTMLMediaElement:{HAVE_CURRENT_DATA:2},getComputedStyle(){return {visibility:"visible"}},
     MutationObserver:class{observe(){}},performance:{now:()=>now},Date:class extends Date{static now(){return now;}},
@@ -51,6 +51,7 @@ async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,already
   }
   function snapshot(){let result;listeners.message({target:"content",type:"GET_LESSON"},{},r=>result=r);return result;}
   return {step,snapshot,clicks,player,english,vietnamese,
+    get open(){return open;},dismiss(){open=false;},interact(){listeners.docpointerdown({isTrusted:true});},
     manual(el){open=true;listeners.docclick({isTrusted:true,target:{closest(){return el;}}});el.click();},
     next(){context.location.href="https://www.udemy.com/course/test/learn/lecture/2";player.currentSrc="blob:second";player.currentTime=0;},
 showEnglish(){hasEnglish=true;},select(lang){listeners.change({settings:{newValue:{subtitle:lang}}},"local");},setSurvey(v){survey=v;},get chosen(){return chosen},get played(){return played},context};
@@ -143,4 +144,38 @@ test("a user's choice during menu discovery cancels pending automatic selection"
   const f=await fixture({language:"en"});await ticks(f,5);
   f.manual(f.vietnamese);await ticks(f);assert.equal(f.chosen,"vi");
   assert.equal(f.snapshot().subtitle.state,"manual");
+});
+
+test("sticky Tiếng Anh menu without aria-expanded closes once and keeps captions",async()=>{
+  const f=await fixture({language:"en",sticky:true,noExpanded:true,englishText:"Tiếng Anh [Tự động]"});
+  await ticks(f);assert.equal(f.chosen,"en");assert.equal(f.open,false);
+  assert.deepEqual(f.clicks,["toggle captions","Tiếng Anh [Tự động]","toggle captions"]);
+});
+test("pre-opened caption panel closes after Vietnamese, Off or checked selection",async()=>{
+  for(const opts of [{},{hasVietnamese:false},{checked:true}]){
+    const f=await fixture({alreadyOpen:true,sticky:true,...opts});
+    if(opts.checked)f.vietnamese.attrs={"aria-checked":"true"};
+    await ticks(f);assert.equal(f.open,false);
+    assert.equal(f.clicks.filter(x=>x==="toggle captions").length,1);
+    if(opts.checked)assert.deepEqual(f.clicks,["toggle captions"]);
+  }
+});
+test("a sticky captions menu with no associated toggle accepts scoped Escape",async()=>{
+  const f=await fixture({alreadyOpen:true,sticky:true,noButton:true});
+  await ticks(f);assert.equal(f.open,false);assert.equal(f.clicks.at(-1),"Escape");
+});
+test("no delayed toggle after player self-dismissal or user interaction",async()=>{
+  for(const user of [true,false]){
+    const f=await fixture({sticky:true,alreadyOpen:true});
+    for(let i=0;i<15&&!f.chosen;i++)await f.step();
+    assert.equal(f.chosen,"vi");
+    if(user)f.interact();else f.dismiss();
+    await ticks(f);assert.equal(f.open,user);assert.equal(f.clicks.length,1);
+  }
+});
+
+test("manual English choice closes the list while preserving the learner override",async()=>{
+  const f=await fixture({sticky:true,noExpanded:true,language:"vi"});
+  await ticks(f);f.manual(f.english);await ticks(f);
+  assert.equal(f.open,false);assert.equal(f.chosen,"en");assert.equal(f.snapshot().subtitle.state,"manual");
 });

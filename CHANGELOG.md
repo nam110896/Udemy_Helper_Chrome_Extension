@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1 — caption menu dismissal (review candidate)
+- Check the visible caption panel after selecting English, Vietnamese or Off, including manual selections. Cancel pending dismissal on user input or lesson changes. Avoid re-opening a menu that already disappeared.
+- 62 simulated tests passed. Live Udemy and Defender checks are pending.
+
 ## 1.4.0 — bilingual caption handling (security review candidate)
 - Normalize English and Vietnamese captions, including translated auto labels, locale codes and the spelling “Vietnameses”.
 - Support open caption menus, scrolling lists, menu options and native caption tracks. Wait for late options before choosing Off when the requested language is absent.

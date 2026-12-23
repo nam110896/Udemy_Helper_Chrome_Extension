@@ -558,6 +558,44 @@
        (t.button.getAttribute("aria-expanded")==null&&subtitleMenu(t.button)))t.button.click();
     t.opened=false;
   }
+  // Some Udemy layouts keep the caption list visible after selection,
+  // even without aria-expanded. Let the player finish its own transition.
+  let captionInteraction=0;
+  for(const type of ["pointerdown","keydown"])document.addEventListener?.(type,event=>{
+    if(event.isTrusted)captionInteraction++;
+  },true);
+  function dismissSelectedMenu(task,menu,button){
+    task.opened=false;
+    const interaction=captionInteraction;
+    const stillOpen=()=>subtitleTask===task&&interaction===captionInteraction&&
+      route(location.href)?.key===task.key&&settings.subtitle===task.lang&&
+      menu.isConnected&&menu.getAttribute("aria-hidden")!=="true"&&
+      !workspaceExitWarning()&&!surveyDialogs().length&&
+      subtitleMenu(subtitleControl()||button)===menu;
+    if(!stillOpen())return;
+    setTimeout(()=>{
+      if(!stillOpen())return;
+      const control=subtitleControl()||button;
+      const linked=control?.getAttribute("aria-controls");
+      const owns=linked?document.getElementById(linked)===menu:control===button;
+      if(owns&&control?.isConnected&&clickable(control)&&control.getAttribute("aria-expanded")!=="false"){
+        control.click();
+      }
+      // Hover/focus menus can remain open even after the CC toggle.
+      // Never click the video, the language row, or the toggle a second time.
+      setTimeout(()=>{
+        if(!stillOpen())return;
+        const focus=document.activeElement;
+        const target=focus&&menu.contains(focus)?focus:menu;
+        target.dispatchEvent?.(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true,cancelable:true}));
+        if(stillOpen()&&focus&&(menu.contains(focus)||focus===control))focus.blur?.();
+        if(stillOpen())menu.dispatchEvent?.(new MouseEvent("mouseout",{bubbles:true,relatedTarget:document.body}));
+        setTimeout(()=>{
+          if(stillOpen())task.message+=" Menu vẫn mở, hãy đóng bằng nút CC.";
+        },300);
+      },250);
+    },220);
+  }
   function nativeChoice(lang,allowOff){
     const tracks=Array.from(video?.textTracks||[]).filter(t=>["captions","subtitles"].includes(t.kind));
     if(!tracks.length)return null;
@@ -578,6 +616,7 @@
     if(!menu||!menu.contains(row)||row===menu||row===subtitleControl())return;
     if(!captionChoice(row).lang&&!row.matches('li,[role="menuitemradio"],[role="option"],[role="radio"],[data-purpose="captions-menu-item"]'))return;
     subtitleTask={key:currentKey,lang:settings.subtitle,state:"manual",message:"Giữ lựa chọn trong player đến hết video này."};
+    if(captionChoice(row).lang)dismissSelectedMenu(subtitleTask,menu,subtitleControl());
   },true);
   function subtitleTick(dialogs){
     if(!currentKey||!video||!confirmedMedia()||video.readyState<1||dialogs.length)return;
@@ -598,7 +637,8 @@
       t.state="searching";t.attempts=0;t.started=now;t.signature=null;
     }
     const finish=(result)=>{
-      closeOwnedSubtitle(t);
+      if(result&&menu)dismissSelectedMenu(t,menu,button);
+      else closeOwnedSubtitle(t);
       t.trackCount=video.textTracks?.length||0;
       t.state=result===lang?"applied":result==="off"?"off":"unavailable";
       t.message=result===lang?"Đã chọn "+subtitleText(lang):result==="off"?
@@ -622,8 +662,6 @@
       const choice=best||off;
       if(choice){
         if(!choice.checked){choice.el.scrollIntoView?.({block:"nearest"});choice.el.click();}
-        // A click commonly closes the menu. Do not toggle it back open.
-        if(!choice.checked&&button?.getAttribute("aria-expanded")!=="true")t.opened=false;
         if(choice.lang==="off")nativeChoice(lang,true);
         finish(choice.lang);
       }else finish(null);
