@@ -24,10 +24,10 @@ async function fixture(options={}){
   const resource=el("Resources");
   const current=el("Current",{get href(){return url;}});
   const nextLink=el("Following lecture",{href:base+"lecture/99"});
-  const gear=el("Settings",{getAttribute(n){return n==="aria-expanded"?String(menuState>0):null;},click(){clicks.push("Settings");menuState=menuState?0:1;}});
+  const gear=el("Settings",{getAttribute(n){return n==="aria-expanded"?String(menuState>0):null;},click(){clicks.push("Settings");if(!menuState||!info.stuck)menuState=menuState?0:1;}});
   const quality=el("Quality Auto",{click(){clicks.push("Quality Auto");menuState=2;}});
-  const resolutions=(options.resolutions||[]).map(t=>el(t,{click(){clicks.push(t);menuState=0;}}));
-  const menu=el("",{attrs:{"data-purpose":"settings-menu"},querySelectorAll(){return menuState===1?[quality]:resolutions;}});
+  const resolutions=(options.resolutions||[]).map(t=>el(t,{click(){clicks.push(t);if(!info.sticky)menuState=0;}}));
+  const menu=el("",{setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];},attrs:{"data-purpose":"settings-menu"},querySelectorAll(){return menuState===1?[quality]:resolutions;}});
   const closeWorkspace=el("X",{attrs:{"aria-label":"Đóng"},click(){clicks.push("X");info.warning=false;}});
   const endWorkspace=el("Kết thúc workspace và thoát",{click(){clicks.push("Kết thúc workspace và thoát");info.warning=false;}});
   const dialog=el("Bạn có chắc chắn muốn thoát không? Nếu bạn thoát, workspace sẽ tắt và mọi công việc sẽ bị mất.",{
@@ -68,7 +68,7 @@ async function fixture(options={}){
   await Promise.resolve();await Promise.resolve();
   async function step(ms=800){now+=ms;interval();const pending=scheduled;scheduled=[];for(const fn of pending)fn();for(let i=0;i<5;i++)await Promise.resolve();}
   function snapshot(){let result;listeners.message({target:"content",type:"GET_LESSON"},{},r=>result=r);return result;}
-  return {context,clicks,messages,video,rows,step,snapshot,change(v){Object.assign(info,v);},navigate(newUrl,newInfo){url=newUrl;info={video:false,...newInfo};skip=info.skip?el(info.skip):null;},settings(v){changeSettings({settings:{newValue:{autoSkipNonVideo:v}}},"local");}};
+  return {context,clicks,messages,video,rows,menu,step,snapshot,change(v){Object.assign(info,v);},navigate(newUrl,newInfo){url=newUrl;info={video:false,...newInfo};skip=info.skip?el(info.skip):null;},settings(v){changeSettings({settings:{newValue:{autoSkipNonVideo:v}}},"local");}};
 }
 test("route kinds and unique item keys, while recorder key remains null on non-video",async()=>{
   const {context}=await fixture();
@@ -211,4 +211,18 @@ test("unknown blank player, manual mode, or failing save does not navigate",asyn
     for(let i=0;i<8;i++)await f.step();
     assert.deepEqual(f.clicks,[]);
   }
+});
+
+test("Lab quality panel closes after 1080p without starting a second selection",async()=>{
+  const f=await fixture({url:base+"lab/42",video:true,resolutions:["Auto","1080p","720p"],sticky:true});
+  for(let i=0;i<14;i++)await f.step();
+  assert.deepEqual(f.clicks,["Settings","Quality Auto","1080p","Settings"]);
+  assert.equal(f.snapshot().quality.height,1080);
+});
+test("persistent Lab quality popup gets scoped CSS fallback which clears on navigation",async()=>{
+  const f=await fixture({url:base+"lab/42",video:true,resolutions:["Auto","1080p","720p"],sticky:true,stuck:true});
+  for(let i=0;i<14;i++)await f.step();
+  assert.equal(f.menu.attrs["data-uh-dismissed-panel"],"quality");
+  f.navigate(base+"lecture/15",{video:true});await f.step();
+  assert.equal(f.menu.attrs["data-uh-dismissed-panel"],undefined);
 });

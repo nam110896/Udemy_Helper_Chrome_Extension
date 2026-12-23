@@ -2,7 +2,7 @@
    Not a real Udemy browser. Deliberately no npm dependencies. */
 const test=require("node:test"),assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const src=f=>fs.readFileSync(path.join(__dirname,"..",f),"utf8");
-async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,alreadyOpen=false,sticky=false,noExpanded=false,noButton=false,englishText="English [Auto]",viText="Vietnamese (Auto-generated)",offText="Off"}={}){
+async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,alreadyOpen=false,sticky=false,stuck=false,noExpanded=false,noButton=false,englishText="English [Auto]",viText="Vietnamese (Auto-generated)",offText="Off"}={}){
   let now=1000,interval,scheduled=[],open=alreadyOpen,chosen=null,survey=false,played=0;
   const listeners={},clicks=[];
   function el(text,extra={}){
@@ -21,9 +21,9 @@ async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,already
   const english=el(englishText,{click(){chosen="en";open=sticky;clicks.push(this.textContent)}});
   const vietnamese=el(viText,{click(){chosen="vi";open=sticky;clicks.push(this.textContent)}});
   const off=el(offText,{click(){chosen="off";open=sticky;clicks.push(this.textContent)}});
-  const menu=el("",{dispatchEvent(event){if(event.key==="Escape"){open=false;clicks.push("Escape");}},attrs:{"data-purpose":"captions-menu"},contains(el){return [english,vietnamese,off].includes(el)},querySelectorAll(){return [...(hasEnglish?[english]:[]),...(hasVietnamese?[vietnamese]:[]),off]}});
+  const menu=el("",{setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];},dispatchEvent(event){if(!stuck&&event.key==="Escape"){open=false;clicks.push("Escape");}},attrs:{"data-purpose":"captions-menu"},contains(el){return [english,vietnamese,off].includes(el)},querySelectorAll(){return [...(hasEnglish?[english]:[]),...(hasVietnamese?[vietnamese]:[]),off]}});
   const button=el("Captions",{getAttribute(name){if(name==="aria-expanded")return noExpanded?null:String(open);if(name==="aria-controls")return "cc-menu";return null;},
-    click(){open=!open;clicks.push("toggle captions")}});
+    click(){if(!open||!stuck)open=!open;clicks.push("toggle captions")}});
   const doc={documentElement:{},addEventListener(name,fn){listeners["doc"+name]=fn;},getElementById(id){return id==="cc-menu"&&open?menu:null;},
     querySelector(){return null;},
     querySelectorAll(q){
@@ -51,7 +51,7 @@ async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,already
   }
   function snapshot(){let result;listeners.message({target:"content",type:"GET_LESSON"},{},r=>result=r);return result;}
   return {step,snapshot,clicks,player,english,vietnamese,
-    get open(){return open;},dismiss(){open=false;},interact(){listeners.docpointerdown({isTrusted:true});},
+    menu,hover(){listeners.docpointerover({isTrusted:true,target:{closest(){return button;}}})},get open(){return open;},dismiss(){open=false;},interact(){listeners.docpointerdown({isTrusted:true});},
     manual(el){open=true;listeners.docclick({isTrusted:true,target:{closest(){return el;}}});el.click();},
     next(){context.location.href="https://www.udemy.com/course/test/learn/lecture/2";player.currentSrc="blob:second";player.currentTime=0;},
 showEnglish(){hasEnglish=true;},select(lang){listeners.change({settings:{newValue:{subtitle:lang}}},"local");},setSurvey(v){survey=v;},get chosen(){return chosen},get played(){return played},context};
@@ -178,4 +178,16 @@ test("manual English choice closes the list while preserving the learner overrid
   const f=await fixture({sticky:true,noExpanded:true,language:"vi"});
   await ticks(f);f.manual(f.english);await ticks(f);
   assert.equal(f.open,false);assert.equal(f.chosen,"en");assert.equal(f.snapshot().subtitle.state,"manual");
+});
+
+test("stuck caption panel is hidden after Escape fails and restored on CC hover",async()=>{
+  const f=await fixture({language:"en",sticky:true,stuck:true,noExpanded:true,englishText:"Tiếng Anh [Tự động]"});
+  await ticks(f);assert.equal(f.chosen,"en");assert.equal(f.menu.attrs["data-uh-dismissed-panel"],"captions");
+  f.hover();await ticks(f);assert.equal(f.menu.attrs["data-uh-dismissed-panel"],undefined);
+  assert.equal(f.clicks.filter(x=>x==="toggle captions").length,2);
+});
+test("never hide a caption wrapper containing the player",async()=>{
+  const f=await fixture({sticky:true,stuck:true});
+  f.menu.contains=x=>x===f.player;
+  await ticks(f);assert.equal(f.menu.attrs["data-uh-dismissed-panel"],undefined);
 });

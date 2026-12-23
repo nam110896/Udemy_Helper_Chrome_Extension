@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2 — player menu cleanup (review candidate)
+- Close quality and caption menus in order, including Lab playback. Recheck panels after a delayed render and temporarily hide confirmed persistent options panels. Restore on user interaction or navigation.
+- 66 simulated tests passed. Live Udemy Business and Windows Defender verification pending.
+
 ## 1.4.1 — caption menu dismissal (review candidate)
 - Check the visible caption panel after selecting English, Vietnamese or Off, including manual selections. Cancel pending dismissal on user input or lesson changes. Avoid re-opening a menu that already disappeared.
 - 62 simulated tests passed. Live Udemy and Defender checks are pending.

@@ -74,6 +74,7 @@
   }
   function updateRoute(key,itemKey=key) {
     if(key===currentKey&&itemKey===currentItemKey)return;
+    restorePanels();
     // Do not attach the old player's lingering video to the new lecture URL.
     priorMedia = currentItemKey && video ? {video,src:video.currentSrc||video.src,epoch:mediaEpoch,time:video.currentTime} : priorMedia;
     currentKey=key;currentItemKey=itemKey;routeSince=performance.now();endedKey=null;nextKey=null;lastSignature="";
@@ -449,7 +450,7 @@
     for(const selector of selectors)for(const el of document.querySelectorAll(selector))if(clickable(el))return el;
     return null;
   }
-  const qualityEntries=menu=>[...menu.querySelectorAll('button,[role="menuitemradio"],[role="menuitem"],[role="option"],[role="radio"],[data-purpose="quality-menu-item"]')].filter(clickable);
+  const qualityEntries=menu=>[...menu.querySelectorAll('button,li,[role="button"],[role="menuitemradio"],[role="menuitem"],[role="option"],[role="radio"],[data-purpose="quality-menu-item"]')].filter(clickable);
   function isQualitySubmenu(el){
     return [label(el),norm(el.textContent)].some(t=>/^(?:quality|video quality|chất lượng|chất lượng video)(?:\s*[:·]?\s*(?:auto|tự động|\d{3,4}p(?:\s*(?:hd|[ufe]hd|sd))?))?$/i.test(t));
   }
@@ -488,8 +489,7 @@
           options.sort((a,b)=>b.height-a.height);
           const best=options[0];
           if(best.el.getAttribute("aria-checked")!=="true"&&best.el.getAttribute("aria-selected")!=="true")best.el.click();
-          else closeOwnedQuality(t);
-          if(t.button?.getAttribute("aria-expanded")==="true")closeOwnedQuality(t);
+          dismissSelectedMenu(t,menu,t.button,"quality");
           t.opened=false;finish("applied","Đã chọn cao nhất: "+best.height+"p",best.height);
           return;
         }
@@ -558,43 +558,110 @@
        (t.button.getAttribute("aria-expanded")==null&&subtitleMenu(t.button)))t.button.click();
     t.opened=false;
   }
-  // Some Udemy layouts keep the caption list visible after selection,
-  // even without aria-expanded. Let the player finish its own transition.
-  let captionInteraction=0;
-  for(const type of ["pointerdown","keydown"])document.addEventListener?.(type,event=>{
-    if(event.isTrusted)captionInteraction++;
+  // One bounded dismissal sequence per selection. Re-query after React renders
+  // a replacement panel, and never toggle a second time after a close attempt.
+  const hiddenPanels=new Map();
+  let menuInteraction=0;
+  function restorePanels(kind){
+    for(const [panel,type] of hiddenPanels){
+      if(kind&&kind!==type)continue;
+      panel.removeAttribute("data-uh-dismissed-panel");
+      hiddenPanels.delete(panel);
+    }
+  }
+  for(const type of ["pointerdown","keydown","pointerover","focusin"])document.addEventListener?.(type,event=>{
+    if(!event.isTrusted)return;
+    const target=event.target;
+    const control=target?.closest?.('button,[role="button"]');
+    const kind=control&&control===subtitleControl()?"captions":control&&control===qualityControl()?"quality":null;
+    if(type==="pointerdown"||type==="keydown")menuInteraction++;
+    if(kind){if(type==="pointerover"&&hiddenPanels.size)menuInteraction++;restorePanels(kind);}
+    else if(control&&hiddenPanels.size&&/caption|subtitle|phụ đề|settings|cài đặt|quality|chất lượng/.test(label(control)))restorePanels();
+    else if(type==="keydown"&&event.key==="Tab")restorePanels();
   },true);
-  function dismissSelectedMenu(task,menu,button){
+  function safePanel(panel,control){
+    return panel?.isConnected&&visible(panel)&&panel.getAttribute("aria-hidden")!=="true"&&
+      !panel.matches('html,body,main,video,button,[role="dialog"],[aria-modal="true"],[data-purpose="video-player"]')&&
+      !panel.contains(video)&&(!control||!panel.contains(control))&&
+      !panel.querySelector("video,iframe,form,[role=dialog]");
+  }
+  function hideStuckPanel(panel,control,kind){
+    if(!safePanel(panel,control)){
+      // A linked dropdown may wrap both its trigger and the actual popup.
+      panel=[...panel.querySelectorAll('[role="menu"],[role="listbox"],[role="radiogroup"],ul,[data-purpose*="-menu"]')]
+        .find(child=>safePanel(child,control)&&(kind==="quality"?
+          qualityEntries(child).some(o=>UH.qualityHeight(o.textContent)):subtitleOptions(child).some(o=>o.lang)));
+      if(!panel)return;
+    }
+    const quality=kind==="quality";
+    const verified=quality?qualityEntries(panel).some(o=>UH.qualityHeight(o.textContent)||isQualitySubmenu(o)):
+      subtitleOptions(panel).some(o=>o.lang);
+    if(!verified)return;
+    // Include the heading/footer around a scrolling list, but never a common
+    // player ancestor, toolbar, or unrelated dialog.
+    let box=panel;
+    for(let i=0;i<4&&box.parentElement;i++){
+      const parent=box.parentElement;
+      if(!safePanel(parent,control))break;
+      const rect=parent.getBoundingClientRect();
+      if(rect.width>480||rect.height>800||rect.width<80||rect.height<35)break;
+      const text=norm(parent.textContent);
+      if(!(quality?/chất lượng video|video quality/:/cài đặt phụ đề|caption[s]? settings|subtitle settings/).test(text))break;
+      if(parent.querySelector('[data-purpose="play-button"],[role="slider"],[data-purpose="next-lecture"]'))break;
+      box=parent;
+    }
+    if(box.setAttribute){
+      box.setAttribute("data-uh-dismissed-panel",kind);
+      hiddenPanels.set(box,kind);
+    }
+  }
+  function dismissSelectedMenu(task,menu,button,kind="captions"){
+    const quality=kind==="quality";
+    const interaction=menuInteraction;
     task.opened=false;
-    const interaction=captionInteraction;
-    const stillOpen=()=>subtitleTask===task&&interaction===captionInteraction&&
-      route(location.href)?.key===task.key&&settings.subtitle===task.lang&&
-      menu.isConnected&&menu.getAttribute("aria-hidden")!=="true"&&
-      !workspaceExitWarning()&&!surveyDialogs().length&&
-      subtitleMenu(subtitleControl()||button)===menu;
-    if(!stillOpen())return;
+    task.closing=true;
+    const current=()=>interaction===menuInteraction&&route(location.href)?.key===task.key&&
+      (quality?qualityTask===task:subtitleTask===task&&settings.subtitle===task.lang)&&
+      !workspaceExitWarning()&&!surveyDialogs().length;
+    function panelNow(){
+      if(!current())return null;
+      const live=quality?qualityMenu({...task,opened:true}):subtitleMenu(subtitleControl()||button);
+      if(!live||live.getAttribute("aria-hidden")==="true")return null;
+      if(quality&&!qualityEntries(live).some(o=>UH.qualityHeight(o.textContent)||isQualitySubmenu(o)))return null;
+      if(!quality&&!subtitleOptions(live).some(o=>o.lang))return null;
+      return live;
+    }
+    function done(){
+      task.closing=false;schedule();
+      // Udemy sometimes remounts an overlay as the Lab player settles.
+      // Recheck briefly without any further clicks, unless the user intervenes.
+      for(const delay of [450,1300])setTimeout(()=>{
+        const late=panelNow();
+        if(late&&!hiddenPanels.has(late))hideStuckPanel(late,quality?qualityControl():subtitleControl(),kind);
+      },delay);
+    }
     setTimeout(()=>{
-      if(!stillOpen())return;
-      const control=subtitleControl()||button;
+      const panel=panelNow();
+      if(!panel){done();return;}
+      const control=(quality?qualityControl():subtitleControl())||button;
       const linked=control?.getAttribute("aria-controls");
-      const owns=linked?document.getElementById(linked)===menu:control===button;
-      if(owns&&control?.isConnected&&clickable(control)&&control.getAttribute("aria-expanded")!=="false"){
-        control.click();
-      }
-      // Hover/focus menus can remain open even after the CC toggle.
-      // Never click the video, the language row, or the toggle a second time.
+      const owns=linked?document.getElementById(linked)===panel:control===button;
+      if(owns&&control?.isConnected&&clickable(control)&&control.getAttribute("aria-expanded")!=="false")control.click();
       setTimeout(()=>{
-        if(!stillOpen())return;
+        const active=panelNow();
+        if(!active){done();return;}
         const focus=document.activeElement;
-        const target=focus&&menu.contains(focus)?focus:menu;
+        const target=focus&&active.contains(focus)?focus:active;
         target.dispatchEvent?.(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true,cancelable:true}));
-        if(stillOpen()&&focus&&(menu.contains(focus)||focus===control))focus.blur?.();
-        if(stillOpen())menu.dispatchEvent?.(new MouseEvent("mouseout",{bubbles:true,relatedTarget:document.body}));
+        if(panelNow()&&focus&&(active.contains(focus)||focus===control))focus.blur?.();
+        if(panelNow()&&typeof MouseEvent==="function")active.dispatchEvent?.(new MouseEvent("mouseout",{bubbles:true,relatedTarget:document.body}));
         setTimeout(()=>{
-          if(stillOpen())task.message+=" Menu vẫn mở, hãy đóng bằng nút CC.";
-        },300);
-      },250);
-    },220);
+          const stuck=panelNow();
+          if(stuck)hideStuckPanel(stuck,control,kind);
+          done();
+        },180);
+      },160);
+    },150);
   }
   function nativeChoice(lang,allowOff){
     const tracks=Array.from(video?.textTracks||[]).filter(t=>["captions","subtitles"].includes(t.kind));
@@ -622,6 +689,7 @@
     if(!currentKey||!video||!confirmedMedia()||video.readyState<1||dialogs.length)return;
     const lang=settings.subtitle==="vi"?"vi":"en";
     if(!subtitleTask||subtitleTask.key!==currentKey||subtitleTask.lang!==lang){
+      restorePanels("captions");
       if(subtitleTask?.key===currentKey)closeOwnedSubtitle(subtitleTask);
       subtitleTask={key:currentKey,lang,state:"searching",message:"Đang tìm "+subtitleText(lang)+"…",started:Date.now(),attempts:0,next:0,opened:false};
     }
@@ -781,6 +849,7 @@
     if(!workspaceExitWarning()&&r.kind==="lab"&&labEndedMedia&&video&&!video.ended&&video.readyState>=1&&
         (video!==labEndedMedia.video||(video.currentSrc||video.src)!==labEndedMedia.src||
          (labEndedMedia.time>3&&video.currentTime<2&&mediaEpoch!==labEndedMedia.epoch))){
+      restorePanels();
       labClip++;endedKey=null;nextKey=null;labEndedMedia=null;qualityTask=null;subtitleTask=null;skipTask=null;workspaceTask=null;seenWorkspaceMedia=false;lastSignature="";
     }
     if(video&&!video.paused&&!video.ended&&key)lastPlaying={video,key,at:Date.now()};
@@ -807,7 +876,7 @@
       return;
     }
     qualityTick(dialogs);
-    if(qualityTask&&qualityTask.state!=="searching")subtitleTick(dialogs);
+    if(qualityTask&&!qualityTask.closing&&qualityTask.state!=="searching")subtitleTick(dialogs);
     if (key && (video?.ended || (r.kind!=="lab"&&completionDOM()) ||
       (video && video.paused && Number.isFinite(video.duration) && video.duration>0 &&
       video.currentTime>=video.duration-0.15))) void ended();
