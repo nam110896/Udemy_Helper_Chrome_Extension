@@ -97,8 +97,8 @@ function publicState(s){
   return {...s,pending:s.pending.map(({url,...p})=>p),error:s.error||lastError};
 }
 async function badge(s){
-  await chrome.action.setBadgeText({text:s.recording?"REC":s.enabled?"ON":""}).catch(()=>{});
-  await chrome.action.setBadgeBackgroundColor({color:s.recording?"#b42318":"#475467"}).catch(()=>{});
+  await chrome.action.setBadgeText({text:s.phase==="paused"?"PAU":s.phase==="recovering"?"TRY":s.recording?"REC":s.enabled?"ON":""}).catch(()=>{});
+  await chrome.action.setBadgeBackgroundColor({color:s.recording&&s.phase!=="paused"?"#b42318":"#475467"}).catch(()=>{});
 }
 async function savePending(s){
   // Called only in the worker's serialized queue. Keep blob URLs alive until a
@@ -149,12 +149,56 @@ async function lessonEvent(s,lesson,tabId){
   if(!actual)return command("STOP");
   // Prevent a delayed SPA mutation message from rotating to a stale route.
   if((actual.key||null)!==(lesson?.key||null))return s;
+  if(lesson?.itemKey&&actual.itemKey!==lesson.itemKey)return s;
+  if(s.reconnect)return s; // handled by recoverIfNeeded; no new unapproved session
   const newKey=lesson?.key||null;
   const isNew=newKey!==s.lessonKey;
-  const needsNew=!!(newKey&&lesson.ready&&(isNew||(!s.recording && s.endedKey!==newKey)));
-  // Offscreen owns the ended guard; avoid reserving for an ended lesson.
-  const assignment=needsNew?await reserveNumber(actual,lesson.courseTitle):null;
-  return command("LESSON",{lesson:{...lesson,...(assignment?{folder:assignment.folder}:{})},number:assignment?.number});
+  const newClip=actual.kind==="lab"&&lesson.clipId!=null&&s.clipId!=null&&lesson.clipId!==s.clipId;
+  const needsNew=!!(newKey&&!lesson.nonVideo&&!lesson.ended&&!lesson.paused&&lesson.ready&&(isNew||newClip||(!s.recording&&s.endedKey!==newKey)));
+  const previous=(!isNew&&!newClip&&s.recovery?.key===newKey)?s.recovery:null;
+  let assignment=null;
+  if(needsNew){
+    if(previous){
+      if(Date.now()<previous.retryAt)return s;
+      assignment=Number.isInteger(previous.number)?{number:previous.number,folder:previous.folder,partIndex:previous.partIndex}:await reserveNumber(actual,lesson.courseTitle);
+    }else assignment=await reserveNumber(actual,lesson.courseTitle);
+  }
+  return command("LESSON",{lesson:{...lesson,...(assignment?{folder:assignment.folder,partIndex:assignment.partIndex||1}:{})},number:assignment?.number});
+}
+// Repair only a previously user-started session, on the same unfinished video.
+// If Chrome needs another toolbar gesture, stop trying and surface that fact.
+async function recoverIfNeeded(s){
+  const plan=s.reconnect||s.recovery;
+  if(!s.enabled||!plan||Date.now()<plan.retryAt)return s;
+  let tab,lesson;
+  try{
+    tab=await chrome.tabs.get(s.tabId);
+    const actual=UH.route(tab.url);
+    if(!actual)return command("STOP");
+    if(s.reconnect&&actual.key!==plan.key)return command("RECONNECT_FAILED",{problem:"Bài đã chuyển; bật Record lại cho bài mới."});
+    lesson=await chrome.tabs.sendMessage(s.tabId,{target:"content",type:"GET_LESSON"});
+    if(lesson?.key!==actual.key)return s;
+    if(s.reconnect){
+      if(lesson.ended||lesson.nonVideo||(plan.clipId!=null&&lesson.clipId!=null&&plan.clipId!==lesson.clipId))
+        return command("RECONNECT_FAILED",{problem:"Video trước đã kết thúc hoặc thay đổi; không tự ghi lại."});
+      if(!lesson.videoReady&&!lesson.ready){
+        if(Date.now()>plan.deadline)return command("RECONNECT_FAILED",{problem:"Không nhận diện được video trong 30 giây; bật Record lại."});
+        return s;
+      }
+      try{
+        const streamId=await chrome.tabCapture.getMediaStreamId({targetTabId:s.tabId});
+        const latest=await chrome.tabs.get(s.tabId);
+        if(UH.route(latest.url)?.key!==plan.key)return command("RECONNECT_FAILED",{problem:"Bài đã chuyển khi kết nối; bật Record lại."});
+        s=await command("OPEN",{tabId:s.tabId,streamId,mutePlayback:plan.mutePlayback,resume:plan});
+      }catch(e){
+        return command("RECONNECT_FAILED",{problem:"Chrome không thể tự kết nối lại. Mở popup và bật Record lại. "+errText(e)});
+      }
+    }
+    return lessonEvent(s,lesson,s.tabId);
+  }catch(e){
+    if(s.reconnect&&Date.now()>plan.deadline)return command("RECONNECT_FAILED",{problem:"Không nhận được player để kết nối lại. Bật Record lại."});
+    return s;
+  }
 }
 async function start(tabId){
   lastError="";
@@ -170,7 +214,7 @@ async function start(tabId){
   try{lesson=await chrome.tabs.sendMessage(tabId,{target:"content",type:"GET_LESSON"});}
   catch{throw new Error("Content script chưa sẵn sàng. Refresh tab Udemy rồi thử lại.");}
   if(lesson?.key!==r.key)throw new Error("Bài đang chuyển. Hãy đợi tải xong và thử lại.");
-  if(!lesson.ready)throw new Error("Video chưa sẵn sàng hoặc đã kết thúc. Hãy mở/phát bài rồi bật Record.");
+  if(lesson.nonVideo||lesson.ended||(!lesson.videoReady&&!lesson.ready))throw new Error("Video chưa sẵn sàng hoặc đây là bài không có video. Hãy mở/phát bài video rồi bật Record.");
   await ensureOffscreen();
   // Must originate from the user's explicit extension action on this tab.
   let streamId;
@@ -195,7 +239,7 @@ async function handle(m,sender){
   switch(m.type){
     case "GET_STATUS":{
       if(!fromPopup(sender))throw new Error("Unauthorized popup request.");
-      const s=await sync(await state());
+      const s=await sync(await recoverIfNeeded(await state()));
       return {settings:await prefs(),state:publicState(s)};
     }
     case "SET_SETTINGS":{
@@ -249,7 +293,7 @@ async function handle(m,sender){
     case "ENDED":{
       if(!fromCourse(sender))return {};
       const s=await state();
-      if(s.enabled&&s.tabId===sender.tab.id&&s.lessonKey===m.lesson?.key){
+      if(s.enabled&&s.tabId===sender.tab.id&&s.lessonKey===m.lesson?.key&&(m.lesson.clipId==null||s.clipId==null||m.lesson.clipId===s.clipId)){
         const next=await command("END",{key:m.lesson.key});
         await sync(next);
       }
@@ -257,7 +301,7 @@ async function handle(m,sender){
     }
     case "OFFSCREEN_CHANGED":{
       if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL(OFFSCREEN))return {};
-      await sync(await state());return {};
+      await sync(await recoverIfNeeded(await state()));return {};
     }
     default:throw new Error("Unknown background command.");
   }
@@ -287,6 +331,7 @@ chrome.tabs.onUpdated.addListener((tabId,change)=>{
     const tab=await chrome.tabs.get(tabId);
     const actual=UH.route(tab.url);
     if(!actual){await sync(await command("STOP"));return;}
+    if(s.reconnect&&actual.key!==s.reconnect.key){await sync(await command("RECONNECT_FAILED",{problem:"Bài đã chuyển; bật Record lại khi cần."}));return;}
     if((actual.key||null)!==s.lessonKey){
       await sync(await lessonEvent(s,{key:actual.key,title:"",ready:false,url:tab.url},tabId));
     }

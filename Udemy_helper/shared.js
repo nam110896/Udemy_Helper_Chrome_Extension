@@ -1,16 +1,21 @@
 /* Shared pure utilities; no privileged Chrome APIs. */
 (() => {
   "use strict";
-  const defaults=Object.freeze({autoNext:false,autoSkipSurvey:true,hideSubscription:true,subtitle:"en",mutePlayback:false});
+  const defaults=Object.freeze({autoNext:false,autoSkipSurvey:true,autoSkipNonVideo:true,hideNonVideo:true,hideSubscription:true,subtitle:"en",mutePlayback:false});
   function route(input){
     try {
       const url=new URL(input);
       if(url.protocol!=="https:"||!/(^|\.)udemy\.com$/i.test(url.hostname))return null;
       const match=url.pathname.match(/^\/course\/([^/]+)\/learn(?:\/|$)/i);
       if(!match)return null;
-      const lesson=url.pathname.match(/\/learn\/lecture\/(\d+)(?:\/|$)/i);
+      const item=url.pathname.match(/\/learn\/(lecture|quiz|practice-test|assignment|coding-exercise|exercise|article|document|reading|text|resource|lab|labs)\/(\d+)(?:\/|$)/i);
       const courseKey=url.hostname+"/"+match[1];
-      return {course:match[1],courseKey,id:lesson?lesson[1]:null,key:lesson?courseKey+"/"+lesson[1]:null};
+      const rawKind=item?.[1]?.toLowerCase()||null;
+      const kind=rawKind==="lecture"?"lecture":["quiz","practice-test"].includes(rawKind)?"quiz":["assignment","coding-exercise","exercise"].includes(rawKind)?"assignment":["lab","labs"].includes(rawKind)?"lab":rawKind?"document":null;
+      const id=item?.[2]||null;
+      // Keep the recorder's legacy key for lectures and an explicit Lab key; itemKey
+      // tracks consecutive quizzes/assignments/documents without recording them.
+      return {course:match[1],courseKey,id,kind,itemKey:item?courseKey+"/"+rawKind+"/"+id:null,key:kind==="lecture"?courseKey+"/"+id:kind==="lab"?courseKey+"/lab/"+id:null};
     }catch{return null;}
   }
   const normalize=value=>String(value||"").normalize("NFC").replace(/\s+/g," ").trim().toLowerCase();
@@ -29,12 +34,13 @@
     try {return decodeURIComponent(slug||"").replace(/[-_]+/g," ");}
     catch{return String(slug||"").replace(/[-_]+/g," ");}
   }
-  function fileName(number,title,mime,folder="Khóa học"){
+  function fileName(number,title,mime,folder="Khóa học",partIndex=1,partial=false){
     if(!Number.isSafeInteger(number)||number<1)throw new Error("Số thứ tự không hợp lệ.");
     const ext=/^video\/mp4(?:;|$)/i.test(mime)?"mp4":/^video\/webm(?:;|$)/i.test(mime)?"webm":null;
     if(!ext)throw new Error("Định dạng MediaRecorder không được hỗ trợ: "+mime);
     const safe=safeComponent(title,100);
-    return "Udemy_helper/"+(safeComponent(folder,76)||"Khóa học")+"/"+number+(safe?"."+safe:"")+"."+ext;
+    const suffix=(partIndex>1?" (phần "+partIndex+")":"")+(partial?" (chưa hoàn chỉnh)":"");
+    return "Udemy_helper/"+(safeComponent(folder,76)||"Khóa học")+"/"+number+(safe?"."+safe:"")+suffix+"."+ext;
   }
   function isSurveyText(value){
     const t=normalize(value);
@@ -46,6 +52,34 @@
     if(/^(?:ask me later|remind me later|hỏi tôi sau|nhắc tôi sau|để sau|maybe later|not now)$/.test(t))return 2;
     if(/^(?:skip(?: for now)?|dismiss|close(?: dialog| modal)?|no thanks|bỏ qua|đóng|không, cảm ơn)$/.test(t))return 1;
     return 0;
+  }
+  function skipLabel(value){
+    const t=normalize(value).replace(/[.!?]+$/,"");
+    if(/^(?:skip (?:this |the )?(?:quiz|practice test)|bỏ qua (?:bài )?trắc nghiệm|bỏ qua (?:bài )?quiz)$/.test(t))return "quiz";
+    if(/^(?:skip (?:this |the )?(?:assignment|exercise|coding exercise)|bỏ qua (?:bài tập|bài tập thực hành))$/.test(t))return "assignment";
+    if(/^(?:skip (?:this |the )?(?:article|reading|document|text lesson)|bỏ qua (?:bài đọc|tài liệu|bài viết))$/.test(t))return "document";
+    if(/^(?:skip (?:this |the )?lab|bỏ qua lab|bỏ qua bài lab)$/.test(t))return "lab";
+    return null;
+  }
+  function curriculumKind(value){
+    const t=normalize(value).replace(/[-_]+/g," ");
+    if(/^(quiz|practice test|trắc nghiệm|bài trắc nghiệm)$/.test(t))return "quiz";
+    if(/^(assignment|coding exercise|exercise|bài tập|bài tập lập trình)$/.test(t))return "assignment";
+    if(/^(article|text|text lecture|reading|document|resource|bài đọc|bài viết|tài liệu)$/.test(t))return "document";
+    if(/^(lab|labs|practice lab|bài lab|phòng thực hành)$/.test(t))return "lab";
+    return null;
+  }
+  function qualityHeight(value){
+    const t=normalize(value);
+    // Never select Auto even when it displays the current resolution.
+    if(/auto|tự động/.test(t))return null;
+    if(/^(4k|uhd)(?:\s|$)/.test(t))return 2160;
+    if(/^2k(?:\s|$)/.test(t))return 1440;
+    const m=t.match(/^(\d{3,4})\s*p(?:\s*(?:\d{2}(?:fps)?|[([][^)\]]*[)\]]|hd|fhd|uhd|sd|full hd))*\s*$/i);
+    return m&&Number(m[1])>=144&&Number(m[1])<=4320?Number(m[1]):null;
+  }
+  function videoBitrate(height){
+    return height>=2160?20_000_000:height>=1440?12_000_000:height>=1080?8_000_000:height>=720?4_500_000:3_500_000;
   }
   function subtitleLanguage(value){
     // Menu labels may include [Auto], (auto-generated), CC, or locale names.
@@ -67,5 +101,5 @@
     'video/mp4;codecs=avc1.42001E,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4',
     'video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'
   ];
-  globalThis.UH=Object.freeze({defaults,route,safeComponent,slugTitle,fileName,normalize,isSurveyText,surveyRank,subtitleLanguage,validSetting,managedDownload,mimeCandidates});
+  globalThis.UH=Object.freeze({defaults,route,safeComponent,slugTitle,fileName,normalize,isSurveyText,surveyRank,skipLabel,curriculumKind,qualityHeight,videoBitrate,subtitleLanguage,validSetting,managedDownload,mimeCandidates});
 })();

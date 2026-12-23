@@ -4,8 +4,9 @@
   globalThis.__udemyHelperLoaded = true;
   const {defaults, route} = UH;
   let settings = {...defaults}, settingsReady=false;
-  let subtitleTask=null, lastPlaying=null, resumePending=null;
-  let currentKey = null, routeSince = 0, lastSignature = "";
+  let subtitleTask=null, qualityTask=null, lastPlaying=null, resumePending=null;
+  let currentKey = null, currentItemKey=null, routeSince = 0, lastSignature = "";
+  let skipTask=null, labClip=1, labEndedMedia=null;
   let endedKey = null, nextKey = null, inFlightNext = false;
   let video = null, tickTimer, surveyLast = 0, mediaEpoch = 0, priorMedia = null;
   const popupAttempts = new WeakMap();
@@ -22,7 +23,7 @@
   function lessonTitle(r) {
     if (!r?.id) return "";
     // Prefer a curriculum row whose link identifies exactly this lecture.
-    const links = document.querySelectorAll('a[href*="/learn/lecture/"]');
+    const links = document.querySelectorAll('a[href*="/learn/lecture/"],a[href*="/learn/lab/"],a[href*="/learn/labs/"]');
     for (const a of links) {
       if (route(a.href)?.key !== r.key) continue;
       const named = a.querySelector('[data-purpose="item-title"],[data-purpose="lecture-title"]');
@@ -71,12 +72,12 @@
       visible(v) && (v.currentSrc || v.src || v.srcObject || v.readyState > 0));
     return candidates.sort((a,b) => b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0] || null;
   }
-  function updateRoute(key) {
-    if(key===currentKey)return;
+  function updateRoute(key,itemKey=key) {
+    if(key===currentKey&&itemKey===currentItemKey)return;
     // Do not attach the old player's lingering video to the new lecture URL.
-    priorMedia = currentKey && video ? {video,src:video.currentSrc||video.src,epoch:mediaEpoch,time:video.currentTime} : null;
-    currentKey=key;routeSince=performance.now();endedKey=null;nextKey=null;lastSignature="";
-    subtitleTask=null;lastPlaying=null;resumePending=null;
+    priorMedia = currentItemKey && video ? {video,src:video.currentSrc||video.src,epoch:mediaEpoch,time:video.currentTime} : priorMedia;
+    currentKey=key;currentItemKey=itemKey;routeSince=performance.now();endedKey=null;nextKey=null;lastSignature="";
+    subtitleTask=null;qualityTask=null;lastPlaying=null;resumePending=null;skipTask=null;labClip=1;labEndedMedia=null;
   }
   function confirmedMedia() {
     if (!video || performance.now()-routeSince<450) return false;
@@ -93,13 +94,20 @@
   }
   function snapshot() {
     const r = route(location.href);
-    const ready=!!(r?.key && confirmedMedia() && !video.ended && video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA);
-    return {key:r?.key||null,title:lessonTitle(r),courseTitle:courseTitle(r),ready,url:location.href,
+    const nonVideo=nonVideoKind(r);
+    const videoReady=!!(r?.key && !nonVideo && confirmedMedia() && !video.ended && video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA);
+    // Try highest quality before starting the recorder, but never wait forever
+    // when the user's layout has no quality controls.
+    const ready=videoReady&&!!qualityTask&&qualityTask.state!=="searching";
+    return {key:r?.key||null,itemKey:r?.itemKey||null,clipId:r?.kind==="lab"?String(labClip):null,title:lessonTitle(r),courseTitle:courseTitle(r),ready,videoReady,nonVideo,url:location.href,
+      paused:!!(r?.key&&video?.paused),ended:!!(r?.key&&confirmedMedia()&&video?.ended),
+      quality:qualityTask?{state:qualityTask.state,height:qualityTask.height||null,message:qualityTask.message}:null,
+      skip:skipTask?{kind:skipTask.kind,state:skipTask.state,message:skipTask.message}:null,
       subtitle:subtitleTask?{language:subtitleTask.lang,state:subtitleTask.state,message:subtitleTask.message}:null};
   }
   function publish(force=false) {
     const s = snapshot();
-    const sig = JSON.stringify([s.key,s.title,s.courseTitle,s.ready]);
+    const sig = JSON.stringify([s.key,s.itemKey,s.title,s.courseTitle,s.ready,s.nonVideo,s.paused,s.ended,s.clipId]);
     if (force || sig !== lastSignature) {
       lastSignature = sig;
       void send("LESSON", {lesson:s}).then(response => {
@@ -111,6 +119,9 @@
     // Only explicit navigation controls; avoid purchase/checkout or generic Continue.
     const selectors = [
       'button[data-purpose="go-to-next"]', 'button[data-purpose="next-lecture"]',
+      'button[data-purpose="next-item"]','button[data-purpose="next-curriculum-item"]',
+      'button[aria-label="Next item" i]','button[aria-label="Go to next item" i]',
+      'button[aria-label="Bài tiếp theo" i]','button[aria-label="Chuyển sang bài học tiếp theo" i]',
       '[data-purpose="next-lecture-button"]', '[data-purpose="next-lecture"] button',
       'button[aria-label="Next lecture" i]', 'button[aria-label="Go to next lecture" i]',
       'button[aria-label="Next video" i]', 'button[aria-label="Bài học tiếp theo" i]'
@@ -126,6 +137,158 @@
       if (clickable(button) && /^(next|continue|next lecture|next video|tiếp tục|tiếp theo)$/.test(label(button))) return button;
     }
     return null;
+  }
+  // Non-video auto-skip is deliberately conservative: a slow-loading video,
+  // attached resources, or a lecture title containing "quiz" is not evidence.
+  const nonVideoNames={quiz:"Quiz / trắc nghiệm",assignment:"Assignment / bài tập",document:"Bài đọc / tài liệu",lab:"Lab"};
+  function explicitSkip(kind){
+    for(const el of document.querySelectorAll('button,[role="button"],a')){
+      if(!clickable(el))continue;
+      if(UH.skipLabel(label(el))===kind||UH.skipLabel(el.textContent)===kind)return el;
+    }
+    return null;
+  }
+  function nonVideoKind(r){
+    if(!r?.itemKey)return null;
+    if(["quiz","assignment","document"].includes(r.kind))return r.kind;
+    // Labs can contain tutorials and workspaces. Unknown Labs must be preserved.
+    if(r.kind==="lab")return null;
+    if(r.kind!=="lecture")return null;
+    // A video or player shell on a lecture wins over article text/resources.
+    if(video)return null;
+    // A legacy lecture route may render quiz/assignment panels instead of video.
+    const panels=[
+      ["quiz",'[data-purpose="quiz-container"],[data-purpose="quiz-intro"],[data-purpose="quiz-content"],[data-purpose="quiz-view"]'],
+      ["assignment",'[data-purpose="assignment-container"],[data-purpose="assignment-intro"],[data-purpose="assignment-content"],[data-purpose="assignment-view"]'],
+      ["document",'[data-purpose="article-lecture"],[data-purpose="article-lecture-content"],[data-purpose="article-lecture-container"],[data-purpose="article-lecture-view"],[data-purpose="lecture-article"],[data-purpose="text-lecture"],[data-purpose="document-lecture"],[data-purpose="article-view"],[data-purpose="lecture-content"][data-content-type="article"],[data-purpose="lecture-content"][data-asset-type="article"]']
+    ];
+    for(const [kind,selector] of panels)if([...document.querySelectorAll(selector)].some(visible))return kind;
+    if([...document.querySelectorAll('[data-purpose="video-player"],[data-purpose="video-player-container"],[data-purpose="video-player-wrapper"]')].some(visible))return null;
+    // Exact skip labels plus a matching question/assignment heading (not
+    // arbitrary words in a lecture title or an unrelated sidebar link).
+    for(const h of document.querySelectorAll('h1,h2,h3,[role="heading"]')){
+      if(!visible(h))continue;
+      const t=norm(h.textContent);
+      if(/^(quiz|trắc nghiệm|bài trắc nghiệm)(?:\s+\d+)?$/.test(t)&&explicitSkip("quiz"))return "quiz";
+      if(/^(assignment|bài tập)(?:\s+\d+)?$/.test(t)&&explicitSkip("assignment"))return "assignment";
+    }
+    // A selected curriculum row with an explicit content-type/icon marker
+    // is evidence of a standalone article, never a resource under the video.
+    const current=document.querySelectorAll('[data-purpose^="curriculum-item"][aria-current]:not([aria-current="false"]),[data-purpose^="curriculum-item"][aria-selected="true"],[data-purpose^="curriculum-item"] [aria-current="true"]');
+    for(const el of current){
+      const row=el.closest('[data-purpose^="curriculum-item"]')||el;
+      const id=row.getAttribute("data-lecture-id");
+      const a=row.querySelector('a[href*="/learn/"]');
+      if(id!==r.id&&(!a||route(a.href)?.itemKey!==r.itemKey))continue;
+      if(row.querySelector('[data-purpose="article-icon"],[data-purpose="text-lecture-icon"],[data-purpose="document-icon"]'))return "document";
+    }
+    return null;
+  }
+  function nextCurriculumLink(r){
+    // Only actual, visible curriculum links in the same course and the next
+    // DOM-ordered item. Never construct private URLs or click checkboxes.
+    const links=[...document.querySelectorAll('[data-purpose*="curriculum" i] a[href*="/learn/"],a[data-purpose^="curriculum-item"][href*="/learn/"]')];
+    const distinct=[];const seen=new Set();
+    for(const el of links){
+      const item=route(el.href);
+      if(!item?.itemKey||item.courseKey!==r.courseKey||seen.has(item.itemKey))continue;
+      seen.add(item.itemKey);distinct.push({el,item});
+    }
+    const i=distinct.findIndex(x=>x.item.itemKey===r.itemKey);
+    return i>=0?distinct.slice(i+1).find(x=>clickable(x.el)&&!x.el.closest('[data-uh-nonvideo]'))?.el||null:null;
+  }
+  function hideCurriculum(){
+    // Hide only individual, positively classified curriculum rows. Never hide
+    // the entire curriculum, section container, or a video with attachments.
+    if(!settings.hideNonVideo){
+      for(const row of document.querySelectorAll("[data-uh-nonvideo]"))row.removeAttribute("data-uh-nonvideo");
+      return;
+    }
+    const r=route(location.href);if(!r)return;
+    const isRow=el=>el.matches("li")||/^curriculum-item(?:-\d+)?$/.test(el.getAttribute("data-purpose")||"");
+    const rows=new Set([...document.querySelectorAll('[data-purpose^="curriculum-item"]')].filter(isRow));
+    for(const a of document.querySelectorAll('[data-purpose*="curriculum" i] a[href*="/learn/"],a[data-purpose^="curriculum-item"][href*="/learn/"]')){
+      const row=a.closest('[data-purpose^="curriculum-item"],li');
+      if(row)rows.add(row);
+    }
+    for(const row of rows){
+      if(!isRow(row)||row.matches("body,html,main")||row.querySelector("video,iframe"))continue;
+      const links=[...row.querySelectorAll('a[href*="/learn/"]')];
+      const items=links.map(a=>route(a.href)).filter(x=>x?.itemKey&&x.courseKey===r.courseKey);
+      if(new Set(items.map(x=>x.itemKey)).size>1)continue;
+      // Avoid hiding a row that is itself a section with nested item rows.
+      if([...row.querySelectorAll('[data-purpose^="curriculum-item"],li')].some(isRow))continue;
+      let kind=items.find(x=>x.kind!=="lecture")?.kind||null;
+      if(!kind){
+        for(const attr of ["data-content-type","data-asset-type","data-item-type","data-lecture-type"]){
+          kind=UH.curriculumKind(row.getAttribute(attr));if(kind)break;
+        }
+      }
+      if(!kind){
+        const marker=row.querySelector('[data-purpose="item-type"],[data-purpose="asset-type"],[data-purpose="curriculum-item-type"]');
+        kind=UH.curriculumKind(marker?.textContent);
+      }
+      if(!kind){
+        const marker=row.querySelector('[data-purpose="quiz-icon"],[data-purpose="assignment-icon"],[data-purpose="article-icon"],[data-purpose="text-lecture-icon"],[data-purpose="document-icon"],[data-purpose="lab-icon"]');
+        kind=UH.curriculumKind(marker?.getAttribute("data-purpose")?.replace(/-icon$/,""));
+      }
+      // Explicit video markers outweigh type text/icons on a lecture row.
+      const videoMarker=row.querySelector('[data-purpose="video-icon"],[data-purpose="video-lecture-icon"]')||/^(video|video lecture)$/i.test(row.getAttribute("data-asset-type")||"");
+      if(kind&&kind!=="lecture"&&kind!=="lab"&&!videoMarker)row.setAttribute("data-uh-nonvideo",kind);
+      else if(row.hasAttribute("data-uh-nonvideo"))row.removeAttribute("data-uh-nonvideo");
+    }
+  }
+  function workspaceExitWarning(){
+    return [...document.querySelectorAll('[role="dialog"],[aria-modal="true"],[data-purpose*="workspace-exit" i]')].some(el=>{
+      const t=norm(el.textContent);
+      return visible(el)&&/workspace/.test(t)&&/(?:will be lost|work will be lost|lose your work|công việc sẽ bị mất|mọi công việc sẽ bị mất|kết thúc workspace và thoát|end workspace and exit)/.test(t);
+    });
+  }
+  function safeNonVideoNext(r){
+    // Do not use generic Next / Continue inside quiz questions or assignment
+    // forms. Only the explicitly identified curriculum-navigation controls.
+    const selectors=[
+      'button[data-purpose="go-to-next"]','button[data-purpose="next-lecture"]','button[data-purpose="next-item"]',
+      'button[data-purpose="next-curriculum-item"]','button[data-purpose="next-lecture-button"]',
+      '[data-purpose="next-lecture-button"] button','[data-purpose="next-lecture"] button','button[aria-label="Next lecture" i]',
+      'button[aria-label="Go to next lecture" i]','button[aria-label="Next item" i]',
+      'button[aria-label="Bài học tiếp theo" i]','button[aria-label="Bài tiếp theo" i]',
+      'button[aria-label="Chuyển sang bài học tiếp theo" i]'
+    ];
+    for(const selector of selectors)for(const el of document.querySelectorAll(selector)){
+      if(clickable(el)&&!el.closest('[data-uh-optional-promo]'))return el;
+    }
+    return nextCurriculumLink(r);
+  }
+  async function maybeSkipNonVideo(r,kind,dialogs){
+    if(!settings.autoSkipNonVideo||!r?.itemKey||!kind||dialogs.length||performance.now()-routeSince<700)return;
+    const itemKey=r.itemKey;
+    if(!skipTask||skipTask.itemKey!==itemKey||skipTask.kind!==kind)skipTask={itemKey,kind,state:"waiting",message:"Đang tìm cách bỏ qua "+nonVideoNames[kind]+"…",used:new Set(),until:0,busy:false};
+    const task=skipTask;
+    if(task.busy||Date.now()<task.until)return;
+    if(workspaceExitWarning()){
+      task.state="waiting";task.message="Lab đang mở workspace có thể mất dữ liệu. Hãy tự xác nhận thoát hoặc hủy.";
+      return;
+    }
+    let button=null,action=null;
+    // Explicit skip is preferred over ordinary navigation; never choose Start,
+    // Answer, Submit, Mark Complete or a generic Next inside quiz questions.
+    if(!task.used.has("skip")){button=explicitSkip(kind);if(button)action="skip";}
+    if(!button&&!task.used.has("next")){button=safeNonVideoNext(r);if(button)action="next";}
+    if(!button){
+      task.state="waiting";task.message="Không thấy nút Bỏ qua / bài tiếp theo phù hợp; bạn có thể chuyển thủ công.";
+      return;
+    }
+    task.busy=true;
+    try{
+      // Synchronize the old recording before navigating; recording remains ON
+      // and resumes only when the next real video becomes ready.
+      const result=await send("LESSON",{lesson:snapshot()});
+      if(!result?.ok||skipTask!==task||!settings.autoSkipNonVideo||route(location.href)?.itemKey!==itemKey||nonVideoKind(route(location.href))!==kind||!clickable(button))return;
+      task.used.add(action);task.until=Date.now()+2500;
+      task.state="skipping";task.message="Đã yêu cầu bỏ qua "+nonVideoNames[kind]+".";
+      button.click();
+    }finally{task.busy=false;}
   }
   // Recognize both classic modal dialogs and positively identified rating panels.
   const surveyControls=el=>[...el.querySelectorAll('button,[role="button"],a')].filter(clickable)
@@ -173,6 +336,75 @@
     if(dialogs.length||Date.now()-surveyLast<250)return;
     resumePending=null;
     if(video.paused)video.play().catch(()=>{});
+  }
+  function qualityControl(){
+    const selectors=[
+      'button[data-purpose="settings-button"]','button[data-purpose="settings-dropdown"]',
+      'button[data-purpose="video-player-settings"]','[data-purpose="settings-dropdown"] button',
+      'button[data-purpose="quality-button"]','button[data-purpose="video-quality"]','button[data-purpose="video-quality-button"]',
+      'button[aria-label="Settings" i]','button[aria-label="Cài đặt" i]',
+      'button[aria-label="Video quality" i]','button[aria-label="Chất lượng video" i]'
+    ];
+    for(const selector of selectors)for(const el of document.querySelectorAll(selector))if(clickable(el))return el;
+    return null;
+  }
+  const qualityEntries=menu=>[...menu.querySelectorAll('button,[role="menuitemradio"],[role="menuitem"],[role="option"],[role="radio"],[data-purpose="quality-menu-item"]')].filter(clickable);
+  function isQualitySubmenu(el){
+    return [label(el),norm(el.textContent)].some(t=>/^(?:quality|video quality|chất lượng|chất lượng video)(?:\s*[:·]?\s*(?:auto|tự động|\d{3,4}p(?:\s*(?:hd|[ufe]hd|sd))?))?$/i.test(t));
+  }
+  function qualityMenu(task){
+    for(const button of [task.sub,task.button]){
+      const id=button?.getAttribute("aria-controls"),el=id&&document.getElementById(id);
+      if(el&&visible(el)&&el!==button&&!el.matches("button"))return el;
+    }
+    const menus=document.querySelectorAll('[data-purpose*="quality-menu" i],[data-purpose*="settings-menu" i],[role="menu"],[role="listbox"]');
+    for(const el of menus){
+      if(!visible(el)||el.matches("button"))continue;
+      const explicit=/quality|settings/i.test(el.getAttribute("data-purpose")||"");
+      if(!explicit&&!task.opened)continue;
+      const entries=qualityEntries(el);
+      if(entries.some(x=>UH.qualityHeight(x.textContent)||UH.qualityHeight(label(x))||isQualitySubmenu(x)))return el;
+    }
+    return null;
+  }
+  function closeOwnedQuality(task){
+    if(!task?.opened||!task.button?.isConnected)return;
+    if(task.button.getAttribute("aria-expanded")==="true"||qualityMenu(task))task.button.click();
+    task.opened=false;
+  }
+  function qualityTick(dialogs){
+    if(!currentKey||!video||!confirmedMedia()||video.readyState<1||dialogs.length)return;
+    if(!qualityTask||qualityTask.key!==currentKey)qualityTask={key:currentKey,state:"searching",message:"Đang chọn chất lượng cao nhất…",height:null,attempts:0,next:0,opened:false,sub:null,stageAt:0};
+    const t=qualityTask,now=Date.now();
+    if(t.state!=="searching"||now<t.next)return;
+    const finish=(state,message,height=null)=>{t.state=state;t.message=message;t.height=height;};
+    if(t.opened){
+      const menu=qualityMenu(t);
+      if(menu){
+        const entries=qualityEntries(menu);
+        const options=entries.map(el=>({el,height:UH.qualityHeight(el.textContent)||UH.qualityHeight(label(el))})).filter(o=>o.height);
+        if(options.length){
+          options.sort((a,b)=>b.height-a.height);
+          const best=options[0];
+          if(best.el.getAttribute("aria-checked")!=="true"&&best.el.getAttribute("aria-selected")!=="true")best.el.click();
+          else closeOwnedQuality(t);
+          if(t.button?.getAttribute("aria-expanded")==="true")closeOwnedQuality(t);
+          t.opened=false;finish("applied","Đã chọn cao nhất: "+best.height+"p",best.height);
+          return;
+        }
+        const sub=entries.find(isQualitySubmenu);
+        if(sub&&!t.sub){t.sub=sub;t.stageAt=now;t.next=now+160;sub.click();return;}
+      }
+      if(now-t.stageAt<1400)return;
+      closeOwnedQuality(t);t.sub=null;t.next=now+400;
+    }
+    if(t.attempts>=4){
+      finish("unavailable","Không tìm được điều khiển chất lượng; giữ thiết lập hiện tại.");return;
+    }
+    const control=qualityControl();t.attempts++;
+    if(!control){t.next=now+550;return;}
+    t.button=control;t.sub=null;t.opened=true;t.stageAt=now;t.next=now+160;
+    if(control.getAttribute("aria-expanded")!=="true")control.click();
   }
   function subtitleControl(){
     const selectors=[
@@ -282,7 +514,7 @@
     // Positive marketing selectors + text + strict exclusions. No paywall bypass.
     const selectors = '[data-purpose*="personal-plan" i],[data-purpose*="subscription-promo" i],[data-purpose*="subscription-banner" i],[data-purpose*="upsell" i]';
     if (!settings.hideSubscription) {
-      document.querySelectorAll("[data-uh-optional-promo]").forEach(x=>x.removeAttribute("data-uh-optional-promo"));
+      document.querySelectorAll("[data-uh-optional-promo],[data-uh-nonvideo]").forEach(x=>{x.removeAttribute("data-uh-optional-promo");x.removeAttribute("data-uh-nonvideo");});
       return;
     }
     for (const el of document.querySelectorAll(selectors)) {
@@ -310,16 +542,25 @@
   }
   async function ended() {
     const s = snapshot();
-    if (!s.key || s.key!==currentKey || endedKey === s.key || !confirmedMedia()) return;
+    if (!s.key || s.nonVideo || s.key!==currentKey || endedKey === s.key || !confirmedMedia()) return;
     endedKey = s.key;
+    if(route(location.href)?.kind==="lab"){
+      labEndedMedia={video,src:video?.currentSrc||video?.src,epoch:mediaEpoch,time:video?.currentTime};
+      skipTask={kind:"lab",state:"lab-finished",message:"Video Lab đã kết thúc. Nếu cần hoàn thành bài hoặc thoát workspace, hãy thực hiện thủ công."};
+    }
     await send("ENDED", {lesson:s});
     schedule();
   }
   async function maybeNext() {
     const key = currentKey;
-    if (!settings.autoNext || !key || endedKey !== key || nextKey === key || inFlightNext ||
+    if (!settings.autoNext || !key || workspaceExitWarning() || nonVideoKind(route(location.href)) || endedKey !== key || nextKey === key || inFlightNext ||
         surveyDialogs().length || Date.now()-surveyLast<500) return;
-    const button = nextButton();
+    const r=route(location.href);
+    // Do not navigate out of a running Lab workspace. Only a positively
+    // identified in-Lab next tutorial button can be used after video ends.
+    const button = r?.kind==="lab"?
+      [...document.querySelectorAll('button[data-purpose="lab-next-video"],button[data-purpose="next-tutorial-video"]')].find(clickable)||null:
+      (settings.autoSkipNonVideo&&settings.hideNonVideo?nextCurriculumLink(r):null)||nextButton();
     if (!button) return;
     inFlightNext = true;
     try {
@@ -339,6 +580,8 @@
       video.removeEventListener("loadeddata", onMediaLoad);
       video.removeEventListener("emptied", onMediaLoad);
       video.removeEventListener("playing", schedule);
+      video.removeEventListener("pause", schedule);
+      video.removeEventListener("play", schedule);
     }
     video = next;
     if (video) {
@@ -346,19 +589,28 @@
       video.addEventListener("loadeddata",onMediaLoad);
       video.addEventListener("emptied",onMediaLoad);
       video.addEventListener("playing",schedule);
+      video.addEventListener("pause",schedule);
+      video.addEventListener("play",schedule);
     }
   }
   function tick() {
     tickTimer = undefined;
     const r = route(location.href);
     const key = r?.key || null;
-    updateRoute(key);
+    updateRoute(key,r?.itemKey||null);
     if (!r) {
       bindVideo(null); publish();
-      document.querySelectorAll("[data-uh-optional-promo]").forEach(x=>x.removeAttribute("data-uh-optional-promo"));
+      document.querySelectorAll("[data-uh-optional-promo],[data-uh-nonvideo]").forEach(x=>{x.removeAttribute("data-uh-optional-promo");x.removeAttribute("data-uh-nonvideo");});
       return;
     }
     bindVideo(playerVideo());
+    // A successive instructional video can be loaded inside the same Lab URL.
+    // Only reopen the segment after the previous tutorial genuinely ended.
+    if(r.kind==="lab"&&labEndedMedia&&video&&!video.ended&&video.readyState>=1&&
+        (video!==labEndedMedia.video||(video.currentSrc||video.src)!==labEndedMedia.src||
+         (labEndedMedia.time>3&&video.currentTime<2&&mediaEpoch!==labEndedMedia.epoch))){
+      labClip++;endedKey=null;nextKey=null;labEndedMedia=null;qualityTask=null;subtitleTask=null;skipTask=null;lastSignature="";
+    }
     if(video&&!video.paused&&!video.ended&&key)lastPlaying={video,key,at:Date.now()};
     publish();
     if(!settingsReady)return;
@@ -366,8 +618,21 @@
     dismissSurveys(dialogs);
     resumeIfNeeded(dialogs);
     optionalPromos();
-    subtitleTick(dialogs);
-    if (key && (video?.ended || completionDOM() ||
+    hideCurriculum();
+    if(r.kind==="lab"&&workspaceExitWarning()){
+      // No destructive exit, auto-answer or submission. A person must decide.
+      skipTask={kind:"lab",state:"workspace-warning",message:"Lab workspace đang mở; không tự kết thúc hoặc nộp đáp án."};
+      return;
+    }
+    if(r.kind==="lab"&&skipTask?.state==="workspace-warning")skipTask=null;
+    const kind=nonVideoKind(r);
+    if(kind){
+      void maybeSkipNonVideo(r,kind,dialogs);
+      return;
+    }
+    qualityTick(dialogs);
+    if(qualityTask&&qualityTask.state!=="searching")subtitleTick(dialogs);
+    if (key && (video?.ended || (r.kind!=="lab"&&completionDOM()) ||
       (video && video.paused && Number.isFinite(video.duration) && video.duration>0 &&
       video.currentTime>=video.duration-0.15))) void ended();
     void maybeNext();
@@ -379,8 +644,9 @@
   });
   chrome.runtime.onMessage.addListener((m,_sender,respond) => {
     if (m.target !== "content" || m.type !== "GET_LESSON") return;
-    const key = route(location.href)?.key || null;
-    updateRoute(key);
+    const r=route(location.href);
+    const key = r?.key || null;
+    updateRoute(key,r?.itemKey||null);
     bindVideo(playerVideo());
     respond(snapshot());
   });

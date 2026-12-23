@@ -1,29 +1,34 @@
-# Udemy_helper v1.1.0
+# Udemy_helper v1.2.0
 
 Chrome Extension · Manifest V3 · Chrome 116+ · Windows/macOS/Linux
 
-A local-first learning assistant for Udemy. Automatically skip optional feedback prompts, select English or Vietnamese captions, advance lectures, record authorized tab video and audio, and organize recordings by course.
+A local-first learning assistant for Udemy. Automatically skip optional feedback prompts and non-video course items, select English or Vietnamese captions, advance lectures, record authorized tab video and audio, and organize recordings by course.
 
-**Bản v1.1.0 — hướng dẫn tiếng Việt.** Chỉ ghi nội dung bạn có quyền ghi/lưu. Extension không vượt DRM, paywall hoặc giới hạn truy cập; không tự gửi đánh giá và không tải luồng video gốc.
+**Bản v1.2.0 — hướng dẫn tiếng Việt.** Chỉ ghi nội dung bạn có quyền ghi/lưu. Extension không vượt DRM, paywall hoặc giới hạn truy cập; không tự gửi đánh giá và không tải luồng video gốc.
 
 ## Cài đặt nhanh
 
-1. Tải [Udemy_helper_1.1.0.zip](dist/Udemy_helper_1.1.0.zip) từ repository, hoặc chọn Code → Download ZIP.
+1. Tải [Udemy_helper_1.2.0.zip](dist/Udemy_helper_1.2.0.zip) từ repository, hoặc chọn Code → Download ZIP.
 2. Giải nén vào thư mục cố định.
 3. Mở Chrome → `chrome://extensions` → bật Developer mode → Load unpacked.
 4. Chọn thư mục **Udemy_helper** chứa trực tiếp `manifest.json`.
-5. Pin extension rồi refresh trang học Udemy. Xem [INSTALL.md](INSTALL.md) để cập nhật an toàn từ v1.0.0.
+5. Pin extension rồi refresh trang học Udemy. Xem [INSTALL.md](INSTALL.md) để cập nhật an toàn từ v1.0.0 hoặc v1.1.0.
 
-## Tính năng v1.1.0
+## Tính năng v1.2.0
 
 | Chức năng | Hành vi |
 |---|---|
 | Auto Next | Phát hiện video ended / completion panel và chuyển đúng một lần theo lecture ID. |
 | Auto Skip Survey | Nhận diện câu hỏi xếp hạng tiếng Việt/Anh; ưu tiên Hỏi tôi khi kết thúc khóa học, sau đó Hỏi tôi sau. Không gửi số sao. |
+| Auto Skip Non-Video | Bỏ qua quiz, assignment, bài tập lập trình và bài đọc/tài liệu độc lập được nhận diện, ưu tiên nút Bỏ qua của Udemy. Không nộp bài, trả lời câu hỏi hay tự đánh dấu hoàn thành. |
+| Video-only Sidebar | Ẩn dòng Quiz, Assignment, tài liệu độc lập nhận diện chắc chắn; giữ video có tài liệu đính kèm và Lab có thể có video. |
+| Auto Highest Quality | Tìm và chọn độ phân giải cao nhất có sẵn (ví dụ 1080p hoặc 720p); nếu không nhận diện được, giữ chất lượng hiện tại và báo trạng thái. |
 | Hide Subscription | Ẩn marketing tùy chọn hoặc bấm nút dismiss có sẵn; không bỏ paywall. |
 | Subtitle Language | **Chỉ English hoặc Vietnamese.** Mặc định English; tự chọn khi mở bài mới hoặc đổi tùy chọn. Không fallback sang ngôn ngữ kia, không tự dịch. |
 | Record video + audio | Ghi tab học đang được người dùng kích hoạt, với stream giữ trong offscreen document; tách file theo lecture ID. |
 | Mute Playback | Tắt âm thanh ra loa khi ghi nhưng vẫn giữ luồng audio gốc của tab trong MediaRecorder, có thể bật/tắt khi đang ghi. |
+| Pause / Resume | Đồng bộ trạng thái video: pause recorder khi video pause, ghi tiếp cùng file khi phát lại. |
+| Recording Recovery | Nếu recorder hoặc luồng ghi bị gián đoạn giữa bài, lưu phần có dữ liệu và thử khôi phục; không tăng số bài khi ghi lại cùng video. |
 | Stop & Save | Chốt bản ghi hiện tại, giải phóng capture và tải file. |
 | Course Folder | Mỗi khóa học có thư mục ổn định và bộ đếm riêng, giữ qua phiên Chrome. |
 | Clean Cache | Dọn UUID .part tạm do extension tạo, sau khi dừng ghi và các download đang chạy đã kết thúc; nếu có bản ghi lỗi, chỉ bỏ khi xác nhận. |
@@ -31,10 +36,34 @@ A local-first learning assistant for Udemy. Automatically skip optional feedback
 | Open Download Folder | Hiện file gần nhất trong thư mục của nó; nếu chưa có video quản lý được, mở thư mục Downloads mặc định. |
 
 ### Mặc định
-- Auto Next OFF; Auto Skip Survey ON cho cài mới; Hide Subscription ON.
+- Auto Next OFF; **Auto Skip Non-Video ON**; Video-only Sidebar ON; Auto Highest Quality luôn bật; Auto Skip Survey ON cho cài mới; Hide Subscription ON.
 - Subtitle **English**.
 - Mute Playback OFF; Record OFF (phải bật trực tiếp từ popup).
 - Các setting cũ được giữ khi update cùng extension ID. Nếu v1.0.0 đã lưu Auto Skip Survey OFF, cần bật lại thủ công.
+
+## Video-only mode: Auto Skip Non-Video
+
+Bật **Auto Skip Non-Video** để tự động chuyển qua Quiz, Assignment, bài tập lập trình hoặc tài liệu/bài đọc độc lập. Chức năng này hoạt động riêng với Auto Next. Nếu muốn học liên tục chỉ các video, bật cả **Auto Next** và **Auto Skip Non-Video**.
+
+- Ưu tiên nút **Bỏ qua trắc nghiệm**, **Skip quiz**, **Bỏ qua bài tập**, **Skip assignment** hoặc nút bỏ qua tài liệu tương ứng.
+- Nếu không có nút bỏ qua thì tìm nút điều hướng bài học kế tiếp hoặc link curriculum kế tiếp đã hiển thị và cùng khóa học.
+- Không click Bắt đầu làm trắc nghiệm, Submit, Mark Complete, generic Next bên trong câu hỏi/assignment. Không vượt bài bắt buộc hoặc khóa truy cập.
+- Không coi việc video tải chậm là bài đọc; nhận diện bằng route hoặc dấu hiệu DOM rõ ràng. Video có resources đính kèm vẫn được giữ nguyên.
+- Khi đang Record, chốt file bài video trước; chờ bài video tiếp theo sẵn sàng mới ghi. Các trang không-video được nhận diện không làm tăng số thứ tự.
+- Bảo vệ chống click lặp theo từng item, kể cả nhiều quiz/assignment liên tiếp. Nếu không tìm được điều hướng an toàn, popup báo chờ và bạn có thể chuyển bài thủ công.
+
+## Lab có video hướng dẫn
+
+Không bỏ qua toàn bộ Lab chỉ vì đó là bài thực hành. Các dòng Lab chưa xác định loại nội dung sẽ không bị ẩn; video HTML5 truy cập được trong trang học Lab được ghi như video bài giảng, kể cả khi nhiều video xuất hiện nối tiếp trong cùng một URL. Khi hết một video Lab, extension chỉ dùng nút được nhận diện rõ là chuyển sang video hướng dẫn kế tiếp bên trong Lab. Nếu cần trả lời câu hỏi, hoàn thành tác vụ hoặc xác nhận thoát workspace, người dùng phải thực hiện thủ công. Extension không tự chọn đáp án, không nộp kết quả thay người học và không xác nhận nút “Kết thúc workspace và thoát” có thể làm mất công việc. Nếu Lab mở trong URL riêng hoặc iframe khác origin, chưa hỗ trợ tự nhận diện video/điều hướng tại đó; cần kiểm thử đúng giao diện thực tế.
+
+## Auto Highest Quality, pause và khôi phục ghi hình
+
+- Mỗi bài mới, extension tìm menu Settings/Quality, chọn mức cao nhất thực sự xuất hiện, không chọn Auto. Nếu chỉ có 720p thì chọn 720p; có 1080p thì chọn 1080p. Không chỉnh sửa URL hoặc luồng video để ép chất lượng không có sẵn.
+- Trạng thái chất lượng trong popup phản ánh việc tìm và chọn menu, không phải kiểm chứng bitrate hay độ phân giải stream sau thích ứng mạng. Chờ menu một thời gian có giới hạn trước khi bắt đầu ghi; vài giây đầu có thể chưa được ghi nếu player đã phát ngay. Có thể pause ở đầu bài, bật Record rồi Play khi chất lượng đã được chọn.
+- Video pause (kể cả khi người dùng tạm dừng), recorder pause; video play thì ghi tiếp cùng file. Không tự chạy video user đã pause để cố ghi cho xong.
+- Nếu recorder bất ngờ lỗi, giữ đoạn đã ghi có dữ liệu, thử ghi phần còn lại của cùng video tối đa ba lần; nếu tab capture mất, thử kết nối lại khi cùng video chưa kết thúc. Chrome có thể yêu cầu bấm extension lại để cấp phép; popup báo rõ khi cần bật Record lại.
+- Ví dụ đoạn đầu bị gián đoạn: `1.Introduction (chưa hoàn chỉnh).mp4`, sau đó `1.Introduction (phần 2).mp4`. Không giả vờ file từng phần đã đủ nội dung, không tự nối MP4/WebM thô; dữ liệu nằm trong khoảng lỗi có thể bị mất. File đã lỗi phần chốt hoặc mất Chrome đột ngột có thể không phát được.
+- Stop & Save chủ động, video ended hoặc đổi bài sẽ không tiếp tục thử khôi phục bài đã kết thúc. Không tự ghi lại từ đầu; tiếp tục từ thời điểm video đang phát nếu luồng cho phép.
 
 ## Ghi video im lặng mà vẫn có audio
 
@@ -63,7 +92,7 @@ Downloads/
 ```
 Tên khóa học lấy từ header được nhận diện; fallback là URL course slug. Tên thư mục được cố định ở lần ghi đầu theo course ID; nếu tên trùng, thêm hậu tố. Tên video giữ dấu tiếng Việt, khoảng trắng và chữ hoa; loại ký tự Windows cấm. Nếu không lấy được tên bài, dùng `1.mp4`. Bộ đếm tăng theo khóa học; không reset khi Clean Cache hoặc Delete Videos. Chrome tự thêm hậu tố tránh ghi đè file cũ. Số có thể nhảy nếu đoạn không có dữ liệu hoặc encoder lỗi.
 
-MP4 là lựa chọn đầu tiên nếu encoder hỗ trợ, nếu không WebM. Tệp luôn dùng phần mở rộng tương ứng MIME thực tế. Đây là ghi toàn bộ tab, không tải video chất lượng nguồn, không ghi mic/camera.
+MP4 là lựa chọn đầu tiên nếu encoder hỗ trợ, nếu không WebM. Tệp luôn dùng phần mở rộng tương ứng MIME thực tế. Đây là ghi toàn bộ tab ở độ phân giải capture thực tế (không nhất thiết bằng mức chất lượng nguồn đã chọn), không tải video chất lượng nguồn, không ghi mic/camera.
 
 ## Quản lý dung lượng
 Storage Management tính số lượng và dung lượng video hoàn tất do extension này tạo, còn tồn tại trong Chrome Downloads history, có đường dẫn chứa Udemy_helper. Giữ nguyên extension ID khi cập nhật để tìm thấy video v1.0.0. Dung lượng có thể chậm cập nhật nếu xóa/move file bằng Explorer; Chrome có kiểm tra tồn tại không tức thì.
@@ -95,12 +124,17 @@ Chạy ở thư mục extension (cần Node.js 20+):
 ```sh
 node --test tests/*.cjs
 ```
-Kết quả build: 15/15 contract tests đạt, kiểm tra syntax các file .js và parse manifest. Fixtures mô phỏng Chrome/MediaRecorder/OPFS, menu caption, popup survey tiếng Việt, quyền xóa file, mute, course sequence, WebM fallback, nhanh đổi bài. Không có Chrome/ Udemy end-to-end thực trong môi trường build.
+Kết quả build: 34/34 contract tests đạt, kiểm tra syntax các file .js và parse manifest. Fixtures mô phỏng Chrome/MediaRecorder/OPFS, menu caption, popup survey tiếng Việt, skip quiz/assignment/tài liệu và bộ đếm chỉ video, quyền xóa file, mute, course sequence, WebM fallback, nhanh đổi bài, highest quality 720p/1080p, sidebar, Lab tutorial/cảnh báo workspace, pause-resume, lỗi encoder/stream và thử reconnect. Không có Chrome/ Udemy end-to-end thực trong môi trường build.
 
 ### Test thực tế cần thực hiện sau cài
 - Video ngắn được phép ghi: record 10 giây, bật Mute Playback 10 giây, tắt Mute Playback 10 giây, Stop & Save; kiểm tra 3 khoảng đều có tiếng trong file.
 - Gặp popup hỏi rating tiếng Việt: Auto Skip Survey ON; kiểm tra ưu tiên Hỏi tôi khi kết thúc khóa học, không gửi sao.
 - Chọn English và Vietnamese lần lượt, kiểm tra bài có/không có đúng ngôn ngữ; khi thiếu Vietnamese không tự chọn English.
+- Test Auto Skip Non-Video trên quiz tiếng Việt, assignment và bài đọc độc lập; xác nhận clip kế tiếp bắt đầu ghi, không tạo file cho các trang nhận diện không-video. Tắt toggle để kiểm tra vẫn mở quiz thủ công.
+- Mở khóa có 720p và khóa có 1080p; kiểm tra menu player chọn mức cao nhất và popup hiển thị trạng thái phù hợp.
+- Record 10 giây, pause video 10 giây rồi play thêm 10 giây: badge PAU khi dừng, file không chứa thời gian pause; chỉ một số bài.
+- Mở Lab có video hướng dẫn, xác nhận Lab không bị ẩn, ghi video; khi có cảnh báo mất workspace, không tự thoát. Test video Lab tiếp theo và làm thủ công nếu có bước bắt buộc.
+- Ngắt luồng capture khi thử nghiệm clip ngắn, kiểm tra đoạn đã lưu, badge TRY hoặc yêu cầu bật Record lại nếu Chrome từ chối; không tự nhảy bài.
 - Chuyển bài liên tục và đổi khóa học: đúng folder, đúng số, đúng file trước/sau.
 - Kiểm tra Chrome Downloads và audio/visual sync MP4 hoặc WebM.
 - Test Clean Cache khi đang ghi (bị khóa), khi đã Stop & Save; video tải xong vẫn còn.
@@ -108,7 +142,7 @@ Kết quả build: 15/15 contract tests đạt, kiểm tra syntax các file .js 
 - Mở extension từ tab không phải Udemy, kiểm tra báo trạng thái; chuyển tab đang ghi sang site khác hoặc đóng tab sẽ tự Stop & Save.
 
 ## Giới hạn
-DOM Udemy có nhiều layout/ngôn ngữ; selectors cần kiểm thử trên tài khoản thật. Popup marketing không có nút dismiss hoặc rating không nhận diện được phải đóng thủ công. Nếu video đã dừng hoặc người dùng đã pause từ lâu, extension không tự phát lại. Window/tab capture có thể bị Chrome hoặc chính sách nội dung chặn; không vượt bảo vệ. Chrome có thể suspend AudioContext, hoặc encoder MP4 không hoạt động tùy máy. Bản ghi cần được chốt trước khi đóng Chrome/reload extension. OPFS tạm chưa có automatic crash recovery; dọn cache sẽ xóa orphan. Chuyển bài SPA không bảo đảm frame-accurate; bản ghi có thể chứa vài frame chuyển cảnh hoặc thiếu phần đầu. Không bảo đảm auto-next không xung đột với autoplay native; tắt Auto Next hoặc built-in autoplay nếu thấy bỏ qua bài. Chỉ ghi một tab cùng lúc.
+DOM Udemy có nhiều layout/ngôn ngữ; selectors cần kiểm thử trên tài khoản thật. Bài đọc không có dấu hiệu nhận diện rõ hoặc bài bắt buộc/không có nút chuyển hợp lệ sẽ được giữ để người dùng xử lý; extension không vượt giới hạn. Popup marketing không có nút dismiss hoặc rating không nhận diện được phải đóng thủ công. Nếu video đã dừng hoặc người dùng đã pause từ lâu, extension không tự phát lại. Window/tab capture có thể bị Chrome hoặc chính sách nội dung chặn; không vượt bảo vệ. Chrome có thể suspend AudioContext, hoặc encoder MP4 không hoạt động tùy máy. Bản ghi cần được chốt trước khi đóng Chrome/reload extension. OPFS tạm chưa có automatic crash recovery; dọn cache sẽ xóa orphan. Chuyển bài SPA không bảo đảm frame-accurate; bản ghi có thể chứa vài frame chuyển cảnh hoặc thiếu phần đầu. Không bảo đảm auto-next không xung đột với autoplay native; tắt Auto Next hoặc built-in autoplay nếu thấy bỏ qua bài. Chỉ ghi một tab cùng lúc.
 
 ## Debug
 `chrome://extensions` → Udemy_helper → Errors / Inspect service worker; DevTools Console của Udemy; Inspect views của offscreen document. Stop & Save trước khi reload extension. Refresh tab Udemy sau reload.

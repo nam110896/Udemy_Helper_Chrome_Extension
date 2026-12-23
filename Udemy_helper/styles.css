@@ -3,3 +3,8 @@
 [data-uh-optional-promo="banner"] {
   display: none !important;
 }
+
+/* Explicitly classified non-video curriculum rows, not entire course sections. */
+[data-uh-nonvideo] {
+  display: none !important;
+}

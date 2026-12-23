@@ -1,8 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id);
-const switches=["autoNext","autoSkipSurvey","hideSubscription","mutePlayback"];
-let tabId=null,onCourse=false,activeState=null,activeSettings={...UH.defaults},busy=false,statusBusy=false,storageBusy=false;
-let localError="",subtitleInfo=null,storageInfo=null,confirmation=null,storageResult="";
+const switches=["autoNext","autoSkipSurvey","autoSkipNonVideo","hideNonVideo","hideSubscription","mutePlayback"];
+let tabId=null,onCourse=false,onLecture=false,activeState=null,activeSettings={...UH.defaults},busy=false,statusBusy=false,storageBusy=false;
+let localError="",subtitleInfo=null,qualityInfo=null,nonVideoInfo=null,skipInfo=null,storageInfo=null,confirmation=null,storageResult="";
 async function request(type,extra={}){
   const r=await chrome.runtime.sendMessage({target:"background",type,...extra});
   if(!r?.ok)throw new Error(r?.error||"Không nhận được phản hồi.");
@@ -10,7 +10,7 @@ async function request(type,extra={}){
 }
 async function getTab(){
   const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-  tabId=tab?.id??null;onCourse=!!UH.route(tab?.url)?.key;
+  tabId=tab?.id??null;const r=UH.route(tab?.url);onCourse=!!r?.itemKey;onLecture=!!r?.key;
 }
 function duration(ms){
   const secs=Math.max(0,Math.floor(ms/1000));
@@ -25,19 +25,24 @@ function formatBytes(bytes){
 function render(){
   const s=activeState||{};
   $("record").checked=!!s.enabled;
-  $("record").disabled=busy||(!onCourse&&!s.enabled);
+  $("record").disabled=busy||(!s.enabled&&(!onLecture||!!nonVideoInfo));
   $("stop").disabled=busy||!s.enabled;
   for(const key of switches){$(key).checked=!!activeSettings[key];$(key).disabled=busy||!activeState;}
   $("subtitle").value=activeSettings.subtitle==="vi"?"vi":"en";
   $("subtitle").disabled=busy||!activeState;
-  $("subtitleStatus").textContent=onCourse?(subtitleInfo?.message||"Đang kiểm tra phụ đề..."):"Tự chọn khi mở bài học Udemy.";
+  $("qualityStatus").textContent=onCourse&&!nonVideoInfo?(qualityInfo?.message||"Đang chọn độ phân giải cao nhất…"):"Tự chọn độ phân giải khi mở video.";
+  $("qualityStatus").className="subtitle-status "+(qualityInfo?.state||"");
+  $("subtitleStatus").textContent=onCourse&&!nonVideoInfo?(subtitleInfo?.message||"Đang kiểm tra phụ đề..."):"Tự chọn phụ đề khi mở bài video.";
+  $("skipStatus").hidden=!onCourse||(!nonVideoInfo&&!skipInfo);
+  $("skipStatus").textContent=activeSettings.autoSkipNonVideo?(skipInfo?.message||"Đang kiểm tra bài không có video…"):"Auto Skip Non-Video đang tắt.";
   $("subtitleStatus").className="subtitle-status "+(subtitleInfo?.state||"");
-  $("dot").className="dot "+(s.recording?"live":s.enabled?"wait":onCourse?"ready":"");
-  $("state").textContent=busy?"Đang xử lý...":s.recording?"Đang ghi":s.enabled?"Chờ bài tiếp theo":onCourse?"Sẵn sàng":"Không phải bài học Udemy";
+  $("dot").className="dot "+(s.phase==="paused"?"wait":s.recording?"live":s.enabled?"wait":onCourse?"ready":"");
+  $("state").textContent=busy?"Đang xử lý...":s.phase==="paused"?"Ghi đã tạm dừng":s.phase==="recovering"?"Đang khôi phục ghi":s.recording?"Đang ghi":s.enabled?"Chờ video phát":onCourse?"Sẵn sàng":"Không phải bài học Udemy";
   $("lesson").textContent=s.recording?(s.title||"Bài "+(s.lessonKey?.split("/").pop()||"")):
     s.enabled?"Đã bật Record • chờ video mới":onCourse?"Bật Record để ghi bài đang mở.":"Mở trang /course/.../learn/lecture/... rồi mở popup.";
+  if(nonVideoInfo&&!s.recording)$("lesson").textContent=s.enabled?"Chờ bài video tiếp theo để ghi.":"Bài không có video • không ghi hình.";
   if(s.enabled&&s.tabId!==tabId)$("lesson").textContent="Đang ghi tab Udemy khác. Stop & Save để đổi tab.";
-  $("clock").textContent=s.startedAt?duration(Date.now()-s.startedAt):"—";
+  $("clock").textContent=s.startedAt?duration(Number.isFinite(s.recordedMs)?s.recordedMs:Date.now()-s.startedAt):"—";
   $("details").hidden=!s.mime;
   $("details").textContent=s.mime?(s.mime.startsWith("video/mp4")?"MP4":"WebM")+" • Audio ghi • Loa "+(s.mutePlayback?"tắt":"bật"):"";
   const failed=(s.pending||[]).filter(p=>p.state==="failed");
@@ -48,6 +53,7 @@ function render(){
   const lines=[];
   if(downloading.length)lines.push("Đang chờ tải/lưu: "+downloading.length+" file");
   if(s.lastSaved)lines.push("Đã lưu: "+s.lastSaved);
+  if(s.recoveryMessage)lines.push(s.recoveryMessage);
   $("downloads").hidden=!lines.length;$("downloads").textContent=lines.join(" | ");
   $("savedCount").textContent=storageInfo?String(storageInfo.count):"—";
   $("savedBytes").textContent=storageInfo?formatBytes(storageInfo.bytes):"—";
@@ -68,15 +74,15 @@ async function poll(){
   try{
     await getTab();
     const r=await request("GET_STATUS");
-    let sub=null;
+    let sub=null,quality=null,nonVideo=null,skip=null;
     if(onCourse){
       try{
         const lesson=await chrome.tabs.sendMessage(tabId,{target:"content",type:"GET_LESSON"});
-        sub=lesson?.subtitle||null;
+        sub=lesson?.subtitle||null;quality=lesson?.quality||null;nonVideo=lesson?.nonVideo||null;skip=lesson?.skip||null;
       }catch{/* Content script may require a refresh. */}
     }
     if(busy)return;
-    activeState=r.state;activeSettings=r.settings;subtitleInfo=sub;
+    activeState=r.state;activeSettings=r.settings;subtitleInfo=sub;qualityInfo=quality;nonVideoInfo=nonVideo;skipInfo=skip;
     render();
   }catch(e){localError=e.message;render();}
   finally{statusBusy=false;}

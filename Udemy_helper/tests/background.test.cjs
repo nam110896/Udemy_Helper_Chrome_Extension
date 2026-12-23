@@ -20,11 +20,11 @@ function setup(){
     runtime:{id:"fake",getURL:f=>extension+f,async getContexts(){return exists?[{}]:[]},onMessage:{addListener(f){listener=f}},
       async sendMessage(m){
         calls.push(m);
-        if(m.type==="OPEN")s={...s,enabled:true,tabId:m.tabId,mutePlayback:m.mutePlayback};
+        if(m.type==="OPEN")s={...s,enabled:true,tabId:m.tabId,mutePlayback:m.mutePlayback,reconnect:null,recovery:m.resume||null};
         if(m.type==="SET_MONITOR")s={...s,mutePlayback:m.mutePlayback};
         if(m.type==="LESSON"){
           if(s.lessonKey!==m.lesson.key)s={...s,lessonKey:m.lesson.key,recording:false,endedKey:null};
-          if(m.lesson.ready&&m.number)s={...s,recording:true};
+          if(m.lesson.ready&&m.number)s={...s,recording:true,recovery:null};
         }
         if(m.type==="END")s={...s,recording:false,endedKey:m.key};
         if(m.type==="STOP")s={...s,recording:false,enabled:false,tabId:null,lessonKey:null};
@@ -45,7 +45,7 @@ function setup(){
   const popup={id:"fake",url:extension+"popup.html"};
   const course=()=>({id:"fake",url:current.url,frameId:0,tab:{id:7}});
   const send=(type,extra={},sender=popup)=>new Promise(resolve=>listener({target:"background",type,...extra},sender,resolve));
-  return {a,b,send,course,storage,calls,removed,items,setCurrent(v){current=v}};
+  return {a,b,send,course,storage,calls,removed,items,setCurrent(v){current=v},setState(v){s={...s,...v}}};
 }
 test("coordinator limits capture to course, ignores stale events and does not increment for ended lesson",async()=>{
   const t=setup();
@@ -100,4 +100,34 @@ test("storage deletion requires confirmation and only removes completed existing
   r=await t.send("DELETE_VIDEOS",{confirmed:true,ids:[11,12,13,14,15]});
   assert.equal(r.result.count,2);assert.equal(r.result.skipped,3);assert.deepEqual(t.removed,[11,15]);
   assert.equal(r.storage.count,0);
+});
+
+test("skipped quiz, assignment and article never consume recording sequence; next video continues",async()=>{
+  const t=setup();let r=await t.send("START",{tabId:7});
+  assert.equal(r.ok,true);
+  const quiz={key:null,itemKey:"www.udemy.com/test/quiz/40",nonVideo:"quiz",ready:false,url:"https://www.udemy.com/course/test/learn/quiz/40"};
+  const assignment={key:null,itemKey:"www.udemy.com/test/assignment/40",nonVideo:"assignment",ready:false,url:"https://www.udemy.com/course/test/learn/assignment/40"};
+  const article={key:"www.udemy.com/test/41",itemKey:"www.udemy.com/test/lecture/41",nonVideo:"document",ready:false,url:"https://www.udemy.com/course/test/learn/lecture/41"};
+  for(const item of [quiz,assignment,article]){
+    t.setCurrent(item);await t.send("LESSON",{lesson:item},t.course());
+    assert.equal(t.storage.courseIndex["www.udemy.com/test"].count,1);
+  }
+  t.setCurrent(t.b);await t.send("LESSON",{lesson:t.b},t.course());
+  assert.equal(t.storage.courseIndex["www.udemy.com/test"].count,2);
+});
+
+test("paused video can arm capture without reserving sequence; recording starts on play",async()=>{
+  const t=setup();t.setCurrent({...t.a,paused:true});
+  let r=await t.send("START",{tabId:7});assert.equal(r.ok,true);assert.equal(t.storage.courseIndex,undefined);
+  t.setCurrent({...t.a,paused:false});await t.send("LESSON",{lesson:{...t.a,paused:false}},t.course());
+  assert.equal(t.storage.courseIndex["www.udemy.com/test"].count,1);
+});
+test("same-video reconnect reuses number and folder after capture interruption",async()=>{
+  const t=setup();await t.send("START",{tabId:7});
+  t.setState({recording:false,reconnect:{key:t.a.key,number:1,folder:"test",partIndex:2,retryAt:0,deadline:Date.now()+30000,tabId:7,mutePlayback:true},recovery:null});
+  const r=await t.send("GET_STATUS");
+  assert.equal(r.ok,true);assert.equal(r.state.recording,true);
+  assert.equal(t.storage.courseIndex["www.udemy.com/test"].count,1);
+  const cmd=t.calls.filter(x=>x.type==="LESSON").at(-1);
+  assert.equal(cmd.number,1);assert.equal(cmd.lesson.partIndex,2);
 });
