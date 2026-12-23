@@ -1,0 +1,4 @@
+/* Scoped fallback only for a verified, persistent player options panel. */
+[data-uh-dismissed-panel="captions"], [data-uh-dismissed-panel="quality"] {
+  display: none !important;
+}

@@ -35,3 +35,6 @@ No new permissions. This revision inherits the security review status above. No 
 
 ## 1.5.0
 In addition to video, the download queue permits transcript-tagged local extension blobs with .en, .vi or .panel plus TXT or SRT suffix. Direct lecture downloads use the available player control. No new permissions. Windows Defender clearance is still pending.
+
+## Lite 1.6.0
+Separate review candidate. No new permissions. Removes transcript capture, automatic workspace exit and downloaded video deletion. No Windows antivirus clearance yet.

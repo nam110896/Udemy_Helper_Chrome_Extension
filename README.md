@@ -1,5 +1,8 @@
 # Udemy_helper v1.5.0 (security review candidate)
 
+**Máy cấu hình thấp** — [Udemy_helper Lite 1.6.0](Udemy_helper_Lite/README.md) · [ZIP kiểm định](dist/Udemy_helper_Lite_1.6.0-review.zip). Bản riêng, không chạy đồng thời với bản đầy đủ. Chưa có kết quả Defender.
+
+
 Chrome Extension · Manifest V3 · Chrome 116+ · Windows/macOS/Linux
 
 A local-first learning assistant for Udemy. Automatically skip optional feedback prompts and non-video course items, select English or Vietnamese captions, advance lectures, record authorized tab video and audio, and organize recordings by course.
