@@ -50,7 +50,7 @@ async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,already
     await Promise.resolve();await Promise.resolve();
   }
   function snapshot(){let result;listeners.message({target:"content",type:"GET_LESSON"},{},r=>result=r);return result;}
-  return {step,snapshot,clicks,player,english,vietnamese,
+  return {step,snapshot,clicks,player,doc,el,official:()=>new Promise(resolve=>listeners.message({target:"content",type:"OFFICIAL_DOWNLOAD"},{},resolve)),english,vietnamese,
     menu,hover(){listeners.docpointerover({isTrusted:true,target:{closest(){return button;}}})},get open(){return open;},dismiss(){open=false;},interact(){listeners.docpointerdown({isTrusted:true});},
     manual(el){open=true;listeners.docclick({isTrusted:true,target:{closest(){return el;}}});el.click();},
     next(){context.location.href="https://www.udemy.com/course/test/learn/lecture/2";player.currentSrc="blob:second";player.currentTime=0;},
@@ -190,4 +190,14 @@ test("never hide a caption wrapper containing the player",async()=>{
   const f=await fixture({sticky:true,stuck:true});
   f.menu.contains=x=>x===f.player;
   await ticks(f);assert.equal(f.menu.attrs["data-uh-dismissed-panel"],undefined);
+});
+
+test("official download uses the visible enabled lecture command only",async()=>{
+ const f=await fixture();await ticks(f);
+ const orig=f.doc.querySelectorAll;
+ const item=f.el("Download lecture",{closest:q=>q.includes('role="menu"')?{}:null});
+ f.doc.querySelectorAll=q=>q.includes('a,[role="menuitem"]')?[item]:orig(q);
+ const response=f.official();await f.step();assert.equal((await response).clicked,true);
+ item.disabled=true;const blocked=f.official();await f.step();assert.equal((await blocked).clicked,false);
+ assert.equal(f.clicks.filter(x=>x==="Download lecture").length,1);
 });

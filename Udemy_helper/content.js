@@ -888,6 +888,35 @@
     if (area==="local" && c.settings) { settings={...defaults,...c.settings.newValue}; schedule(); }
   });
   chrome.runtime.onMessage.addListener((m,_sender,respond) => {
+    if(m.target==="content"&&m.type==="READ_TRANSCRIPT"){
+      const r=route(location.href);
+      if(!r?.key||r.key!==currentKey||!confirmedMedia()||video!==playerVideo()||workspaceExitWarning()){
+        respond(null);return;
+      }
+      const clip=labClip,player=video;
+      const current=()=>route(location.href)?.key===r.key&&video===player&&clip===labClip;
+      const result=data=>respond(data&&current()?{key:r.key,clipId:r.kind==="lab"?String(clip):null,title:lessonTitle(r),courseTitle:courseTitle(r),data}:null);
+      if(m.full){Transcript.readPanel(player,m.lang,document,current).then(result,()=>respond(null));return true;}
+      result(Transcript.read(player,m.lang,document));return;
+    }
+    if(m.target==="content"&&m.type==="OFFICIAL_DOWNLOAD"){
+      const key=route(location.href)?.key;
+      if(!key||key!==currentKey||workspaceExitWarning()){respond({clicked:false});return;}
+      const find=()=>[...document.querySelectorAll('button,a,[role="menuitem"],[role="button"]')].find(el=>
+        clickable(el)&&/^(download lecture|download video|download this lecture|tải bài giảng xuống|tải xuống bài giảng|tải video xuống|tải xuống video|tải bài giảng về máy)$/.test(label(el))&&
+        !el.closest('[aria-disabled="true"],[role="dialog"],[data-uh-nonvideo]')&&
+        (!!el.closest('[role="menu"],[data-purpose*="settings"],[data-purpose*="video-player"]')||/download-(lecture|video)/.test(el.getAttribute("data-purpose")||"")));
+      const gear=qualityControl();
+      const opened=!find()&&gear&&gear.getAttribute("aria-expanded")!=="true";
+      if(opened)gear.click();
+      setTimeout(()=>{
+        const same=route(location.href)?.key===key&&!workspaceExitWarning();
+        const item=same&&find();
+        if(item)item.click();
+        else if(same&&opened&&gear.getAttribute("aria-expanded")==="true")gear.click();
+        respond({clicked:!!item});
+      },opened?500:0);return true;
+    }
     if (m.target !== "content" || m.type !== "GET_LESSON") return;
     const r=route(location.href);
     const key = r?.key || null;

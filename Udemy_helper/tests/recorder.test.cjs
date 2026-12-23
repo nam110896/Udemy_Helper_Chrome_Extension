@@ -24,13 +24,14 @@ function setup({failMP4=false,empty=false}={}){
     async removeEntry(n){files.delete(n)},
     async *entries(){for(const [n,file] of files)yield [n,{kind:"file",async getFile(){return file}}]}
   };
-  const context=vm.createContext({console,setTimeout,clearTimeout,crypto:{randomUUID},TextEncoder,Date:class extends Date{static now(){return now;}},
+  const context=vm.createContext({console,setTimeout,clearTimeout,setInterval,clearInterval,crypto:{randomUUID},TextEncoder,Date:class extends Date{static now(){return now;}},
     Blob,URL:class extends URL{static createObjectURL(){return "blob:test/"+randomUUID()}static revokeObjectURL(u){revoke.push(u)}},
     AudioContext:class{constructor(){this.state="running"}createMediaStreamSource(){return {connect(){}}}createGain(){const g={gain:{value:1},connect(){}};gains.push(g);return g;}async close(){}},
     MediaRecorder:Recorder,
     navigator:{mediaDevices:{async getUserMedia(){return stream}},storage:{async getDirectory(){return {async getDirectoryHandle(){return dir}}}}},
     chrome:{runtime:{id:"extension",getURL:f=>"chrome-extension://extension/"+f,onMessage:{addListener(f){listener=f}},async sendMessage(m){notifications.push(m)}}}});
   vm.runInContext(src("shared.js"),context);
+  vm.runInContext(src("transcript.js"),context);
   vm.runInContext(src("offscreen.js"),context);
   const send=(type,extra={})=>new Promise((resolve,reject)=>listener({target:"offscreen",type,...extra},{id:"extension"},r=>r.ok?resolve(r.state):reject(Error(r.error))));
   return {send,files,revoke,tracks,recorders,context,gains,stream,dispatch(m,sender){return listener(m,sender,()=>{});},advance(ms){now+=ms;}};
@@ -202,4 +203,17 @@ test("empty failed workspace recording reports finalization failure, never prete
   await send("LESSON",{lesson:a,number:1});
   const s=await send("END",{key:a.key,partial:true});
   assert.equal(s.lastFinish.ok,false);assert.equal(s.pending.length,0);
+});
+
+test("recording end queues video and matching UTF-8 text sidecars, releases sampling timer",async()=>{
+  const t=setup();
+  t.context.chrome.runtime.sendMessage=async m=>m.type==="SAMPLE_TRANSCRIPT"?{source:"vi",rows:[{start:0,end:2,text:"Xin chào"}]}:null;
+  await t.send("OPEN",{tabId:1,streamId:"fake"});
+  await t.send("LESSON",{lesson:{...a,captionLang:"vi"},number:3});
+  const s=await t.send("STOP");
+  assert.equal(s.pending.length,3);
+  const base=s.pending[0].filename.slice(0,-4);
+  assert.equal(s.pending[1].filename,base+".vi.txt");assert.equal(s.pending[2].filename,base+".vi.srt");
+  const next=await t.send("DOWNLOAD_DONE",{token:s.pending[1].token});
+  assert.equal(next.pending.length,2);assert.equal(t.files.size,1);
 });

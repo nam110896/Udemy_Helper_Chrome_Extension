@@ -3,7 +3,7 @@
 let capture = null, segment = null, error = "", lastSaved = "", cacheResult = null;
 let reconnect=null,recoveryTimer=null,recoveryMessage="",lastFinish=null;
 const MAX_RETRIES=3;
-let pending = new Map();
+let pending = new Map(),textResult="";
 let serial = Promise.resolve();
 const enqueue = task => {
   const next = serial.then(task,task);
@@ -19,8 +19,8 @@ function status() {
     recording:!!segment,phase:paused?"paused":segment?"recording":capture?.recovery||reconnect?"recovering":capture?"waiting":"idle",
     recordedMs,startedAt:segment?.startedAt||null,mime:segment?.recorder.mimeType||null,error,lastSaved,
     recovery:capture?.recovery||null,reconnect,recoveryMessage,
-    mutePlayback:!!(capture?.mutePlayback??reconnect?.mutePlayback),cacheResult,lastFinish,
-    pending:[...pending.values()].map(({token,filename,url,downloadId,state,problem})=>({token,filename,url,downloadId,state,problem}))};
+    mutePlayback:!!(capture?.mutePlayback??reconnect?.mutePlayback),cacheResult,lastFinish,textResult,
+    pending:[...pending.values()].map(({token,filename,url,downloadId,state,problem,kind})=>({token,filename,url,downloadId,state,problem,kind}))};
 }
 function notify(){chrome.runtime.sendMessage({target:"background",type:"OFFSCREEN_CHANGED"}).catch(()=>{});}
 function stopRecoveryTimer(){if(recoveryTimer!==null)clearTimeout(recoveryTimer);recoveryTimer=null;}
@@ -90,6 +90,22 @@ async function openCapture({tabId,streamId,mutePlayback=false,resume=null}) {
     throw e;
   }
 }
+function queueTranscript(cache,videoName){
+  const files=Transcript.render(cache);
+  const base=videoName.replace(/\.(mp4|webm)$/i,"")+"."+cache.source;
+  for(const [ext,text] of Object.entries(files)){
+    const token=crypto.randomUUID();
+    const url=URL.createObjectURL(new Blob(["\uFEFF",text],{type:"text/plain;charset=utf-8"}));
+    pending.set(token,{token,kind:"transcript",filename:base+"."+ext,url,state:"queued",downloadId:null,problem:""});
+  }
+  return files.txt?"Đã xếp tải "+(files.srt?"TXT + SRT":"TXT")+" ("+cache.rows.size+" dòng, "+cache.source+").":"Không đọc được lời thoại. Mở Bản chép lời để xuất riêng.";
+}
+function collectTranscript(part){
+  if(!part.transcript||part.sampling||part!==segment)return;
+  part.sampling=chrome.runtime.sendMessage({target:"background",type:"SAMPLE_TRANSCRIPT",tabId:capture.tabId,
+    key:part.lesson.key,clipId:part.lesson.clipId??null,lang:part.lesson.captionLang})
+    .then(data=>Transcript.merge(part.transcript,data)).catch(()=>{}).finally(()=>{part.sampling=null;});
+}
 async function startSegment(lesson, number) {
   if (!capture || !lesson?.key || !lesson.ready || lesson.paused || lesson.ended || segment || capture.endedKey===lesson.key) return;
   if (!liveStream(capture.stream)) throw new Error("Capture không còn hoạt động. Bật Record lại.");
@@ -142,6 +158,10 @@ async function startSegment(lesson, number) {
       if(capture.recovery)recoveryMessage="Đã ghi tiếp phần "+part.partIndex+" của bài.";
       capture.recovery=null;stopRecoveryTimer();
       segment=part;
+      if(lesson.captionLang&&globalThis.Transcript){
+        part.transcript=Transcript.create();collectTranscript(part);
+        part.timer=setInterval(()=>collectTranscript(part),5000);
+      }
       return;
     }
     throw new Error("Không có codec MP4/WebM có thể bắt đầu ghi. "+startErrors.join("; "));
@@ -154,6 +174,7 @@ async function startSegment(lesson, number) {
 async function finishSegment() {
   const part=segment;
   if (!part) return;
+  if(part.timer)clearInterval(part.timer);
   segment=null;
   lastFinish={key:part.lesson.key,clipId:part.lesson.clipId??null,ok:false};
   try {
@@ -177,6 +198,11 @@ async function finishSegment() {
     pending.set(part.token,{token:part.token,filename,url,storageName:part.storageName,
       state:"queued",downloadId:null,problem:""});
     lastFinish.ok=true;
+    if(part.transcript){
+      if(part.sampling)await Promise.race([part.sampling,new Promise(resolve=>setTimeout(resolve,400))]);
+      try{textResult=queueTranscript(part.transcript,filename);}
+      catch(e){textResult="Lỗi xuất transcript: "+message(e);}
+    }
   } catch(e) {
     error=message(e);
     await part.writer.abort().catch(()=>{});
@@ -264,6 +290,11 @@ async function applyLesson(lesson,number){
 async function handle(m) {
   switch(m.type) {
     case "STATUS": return status();
+    case "EXPORT_TRANSCRIPT":{
+      const cache=Transcript.create();Transcript.merge(cache,m.data);
+      textResult=queueTranscript(cache,UH.fileName(m.number,m.title,"video/mp4",m.folder));
+      return status();
+    }
     case "OPEN": return openCapture(m);
     case "RECONNECT_FAILED":
       reconnect=null;stopRecoveryTimer();
@@ -300,6 +331,9 @@ async function handle(m) {
           count++;bytes+=file.size;
         }catch(e){failed++;console.warn("[Udemy_helper] Cache cleanup:",e);}
       }
+      if(m.discardFailed)for(const [token,p] of pending){
+        if(p.kind==="transcript"&&p.state==="failed"){URL.revokeObjectURL(p.url);pending.delete(token);}
+      }
       cacheResult={count,bytes,failed};
       return status();
     }
@@ -329,7 +363,7 @@ async function handle(m) {
         lastSaved=p.filename;
         URL.revokeObjectURL(p.url);
         pending.delete(m.token);
-        await (await root()).removeEntry(p.storageName).catch(e=>console.warn("[Udemy_helper] Cleanup:",e));
+        if(p.storageName)await (await root()).removeEntry(p.storageName).catch(e=>console.warn("[Udemy_helper] Cleanup:",e));
       }
       return status();
     }

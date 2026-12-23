@@ -103,7 +103,7 @@ async function badge(s){
 // Defense in depth: only our offscreen recorder's local object URLs and
 // generated video paths may reach the browser download API. Webpage text is
 // never an executable command, URL, or arbitrary filesystem path.
-function validPendingVideo(p){
+function validPendingFile(p){
   if(!p||typeof p.token!=="string"||typeof p.url!=="string"||typeof p.filename!=="string")return false;
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.token))return false;
   const prefix="blob:"+chrome.runtime.getURL("");
@@ -114,7 +114,7 @@ function validPendingVideo(p){
   if(!folder||UH.safeComponent(folder,76)!==folder)return false;
   // Filename always starts with a positive sequence and ends in a real video
   // suffix; reject traversal, control characters, absolute paths and NTFS ADS.
-  if(!/^[1-9]\d*(?:[. (])/.test(file)||!/\.(mp4|webm)$/i.test(file))return false;
+  if(!/^[1-9]\d*(?:[. (])/.test(file)||!(p.kind==="transcript"?/\.(en|vi|panel)\.(txt|srt)$/:/\.(mp4|webm)$/i).test(file))return false;
   return file.length<=260&&!/[<>:"\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(file);
 }
 function ownsPendingDownload(d,p){
@@ -125,7 +125,7 @@ async function savePending(s){
   // state; never treat an unrelated download ID as successful (would lose data).
   for(const p of s.pending){
     if(p.state!=="queued"&&p.state!=="downloading")continue;
-    if(!validPendingVideo(p)){
+    if(!validPendingFile(p)){
       await command("DOWNLOAD_FAILED",{token:p.token,problem:"Từ chối tải: nguồn hoặc tên video không hợp lệ."});
       continue;
     }
@@ -190,7 +190,7 @@ async function lessonEvent(s,lesson,tabId){
       assignment=Number.isInteger(previous.number)?{number:previous.number,folder:previous.folder,partIndex:previous.partIndex}:await reserveNumber(actual,lesson.courseTitle);
     }else assignment=await reserveNumber(actual,lesson.courseTitle);
   }
-  return command("LESSON",{lesson:{...lesson,...(assignment?{folder:assignment.folder,partIndex:assignment.partIndex||1}:{})},number:assignment?.number});
+  return command("LESSON",{lesson:{...lesson,captionLang:assignment?(await prefs()).subtitle:undefined,...(assignment?{folder:assignment.folder,partIndex:assignment.partIndex||1}:{})},number:assignment?.number});
 }
 // Repair only a previously user-started session, on the same unfinished video.
 // If Chrome needs another toolbar gesture, stop trying and surface that fact.
@@ -298,6 +298,18 @@ async function handle(m,sender){
       const next=await command("CLEAN_CACHE",{discardFailed:m.discardFailed===true});
       return {result:next.cacheResult,state:publicState(next)};
     }
+    case "EXPORT_TRANSCRIPT":{
+      if(!fromPopup(sender))throw new Error("Unauthorized transcript request.");
+      const tab=await validTab(m.tabId),actual=UH.route(tab.url);
+      if(!tab.active||!actual?.key)throw new Error("Mở video trên tab đang hoạt động.");
+      const row=await chrome.tabs.sendMessage(tab.id,{target:"content",type:"READ_TRANSCRIPT",full:true,lang:(await prefs()).subtitle});
+      if(!row?.data?.rows?.length||row.key!==actual.key||UH.route((await validTab(tab.id)).url)?.key!==actual.key)
+        throw new Error("Không đọc được lời thoại. Mở Transcript/Bản chép lời, chờ tải rồi thử lại.");
+      const folder=UH.safeComponent(row.courseTitle||UH.slugTitle(actual.course),68)||"Khóa học";
+      await ensureOffscreen();
+      const next=await command("EXPORT_TRANSCRIPT",{number:Number(actual.id),title:row.title,folder,data:row.data});
+      await sync(next);return {result:next.textResult};
+    }
     case "START":{
       if(!fromPopup(sender))throw new Error("Unauthorized recording request.");
       return {state:publicState(await sync(await start(m.tabId)))};
@@ -355,6 +367,16 @@ async function handle(m,sender){
 }
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(!m||typeof m!=="object"||m.target!=="background"||typeof m.type!=="string"||sender.id!==chrome.runtime.id)return;
+  // Sampling must not wait on the worker queue while END is being processed.
+  if(m.type==="SAMPLE_TRANSCRIPT"){
+    if(sender.tab||sender.url!==chrome.runtime.getURL(OFFSCREEN))return;
+    void (async()=>{
+      const tab=await validTab(m.tabId);
+      if(UH.route(tab.url)?.key!==m.key)return null;
+      const sample=await chrome.tabs.sendMessage(tab.id,{target:"content",type:"READ_TRANSCRIPT",lang:m.lang});
+      return sample?.key===m.key&&sample.clipId===m.clipId?sample.data:null;
+    })().then(respond,()=>respond(null));return true;
+  }
   queue(()=>handle(m,sender)).then(result=>respond({ok:true,...result}),e=>{
     lastError=errText(e);
     console.error("[Udemy_helper]",m.type,lastError);

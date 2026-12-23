@@ -26,6 +26,8 @@ function render(){
   const s=activeState||{};
   $("record").checked=!!s.enabled;
   $("record").disabled=busy||(!s.enabled&&(!onLecture||!!nonVideoInfo));
+  $("official").disabled=busy||!onLecture||!!s.enabled;
+  $("transcript").disabled=busy||!onLecture;
   $("stop").disabled=busy||!s.enabled;
   for(const key of switches){$(key).checked=!!activeSettings[key];$(key).disabled=busy||!activeState;}
   $("subtitle").value=activeSettings.subtitle==="vi"?"vi":"en";
@@ -54,6 +56,7 @@ function render(){
   $("notice").hidden=!notices.length;$("notice").textContent=[...new Set(notices)].join(" • ");
   const lines=[];
   if(downloading.length)lines.push("Đang chờ tải/lưu: "+downloading.length+" file");
+  if(s.textResult)lines.push(s.textResult);
   if(s.lastSaved)lines.push("Đã lưu: "+s.lastSaved);
   if(s.recoveryMessage)lines.push(s.recoveryMessage);
   $("downloads").hidden=!lines.length;$("downloads").textContent=lines.join(" | ");
@@ -122,6 +125,15 @@ $("labExitMode").addEventListener("change",()=>{
 });
 $("subtitle").addEventListener("change",()=>void perform("SET_SETTINGS",{key:"subtitle",value:$("subtitle").value}));
 $("record").addEventListener("change",()=>void perform($("record").checked?"START":"STOP",{tabId}));
+$("transcript").addEventListener("click",()=>void perform("EXPORT_TRANSCRIPT",{tabId}));
+$("official").addEventListener("click",async()=>{
+  busy=true;render();
+  try{
+    const response=await chrome.tabs.sendMessage(tabId,{target:"content",type:"OFFICIAL_DOWNLOAD"});
+    $("exportStatus").textContent=response?.clicked?"Đã nhấn tải trên Udemy. Kiểm tra Downloads.":"Không thấy nút tải được phép. Kiểm tra Cài đặt của video.";
+  }catch{$("exportStatus").textContent="Tải lại trang bài học rồi thử lại.";}
+  finally{busy=false;render();}
+});
 $("stop").addEventListener("click",()=>void perform("STOP"));
 $("retry").addEventListener("click",()=>void perform("RETRY"));
 $("refresh").addEventListener("click",()=>{localError="";void poll();void pollStorage();});

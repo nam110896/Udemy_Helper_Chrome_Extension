@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Udemy_helper</title><link rel="stylesheet" href="popup.css"></head>
 <body>
-<header><div><h1>Udemy<span>_helper</span></h1><p>Trợ lý học tập</p></div><span class="version">v1.4.2</span></header>
+<header><div><h1>Udemy<span>_helper</span></h1><p>Trợ lý học tập</p></div><span class="version">v1.5.0</span></header>
 <main>
   <section class="status" aria-live="polite">
     <div class="status-head"><span id="dot" class="dot"></span><strong id="state">Đang kiểm tra...</strong><span id="clock" class="clock">—</span></div>
@@ -32,6 +32,12 @@
   <section class="record-section" aria-label="Ghi tab">
     <label class="switch-row record"><span><strong>Record video + audio</strong><small>Ghi toàn bộ tab, tách theo bài học</small></span><input type="checkbox" id="record" role="switch" disabled></label>
     <label class="switch-row"><span><strong>Mute Playback</strong><small>Không phát ra loa, file vẫn có audio</small></span><input type="checkbox" id="mutePlayback" role="switch"></label>
+    <div class="storage-actions">
+      <button id="official" class="outline">Tải video Udemy</button>
+      <button id="transcript" class="outline">Xuất TXT / SRT</button>
+    </div>
+    <small class="subtitle-status">Record kèm lời thoại nếu có. Mở Bản chép lời nếu player không cấp phụ đề.</small>
+    <p id="exportStatus" class="storage-result" role="status"></p>
     <button id="stop" class="stop" disabled><span class="stop-icon"></span>Stop &amp; Save</button>
     <button id="retry" class="secondary" hidden>Thử tải lại file lỗi</button>
     <p class="hint">Chỉ ghi nội dung bạn có quyền lưu. Không vượt giới hạn truy cập.</p>

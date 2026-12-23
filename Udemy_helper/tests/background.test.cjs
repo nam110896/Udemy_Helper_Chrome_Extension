@@ -193,3 +193,7 @@ test("workspace finalize requires correct route, respects setting, and returns a
   assert.equal((await t.send("FINALIZE_WORKSPACE_VIDEO",{lesson,partial:true},t.course())).finalized,false);
   assert.equal(t.calls.filter(x=>x.type==="END").at(-1).partial,true);
 });
+test("transcript queue accepts only tagged local text files",async()=>{
+ const t=setup();for(const ext of ["en.txt","vi.srt","panel.exe","en.js"])await reconcile(t,{...video,kind:"transcript",filename:"Udemy_helper/course/1."+ext,url:video.url.replace(/001$/,String(100+t.calls.length))});
+ assert.equal(t.downloads.length,2);
+});

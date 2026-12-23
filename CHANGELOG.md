@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0 — lecture download and transcript export (review candidate)
+- Invoke the enabled Udemy download command and export locally available captions or transcript panel text separately.
+- Queue UTF-8 TXT and source-timed SRT alongside tab recordings. No new permissions.
+- 73 simulated tests passed. Live Udemy Business and Defender verification pending.
+
 ## 1.4.2 — player menu cleanup (review candidate)
 - Close quality and caption menus in order, including Lab playback. Recheck panels after a delayed render and temporarily hide confirmed persistent options panels. Restore on user interaction or navigation.
 - 66 simulated tests passed. Live Udemy Business and Windows Defender verification pending.

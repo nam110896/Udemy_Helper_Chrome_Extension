@@ -32,3 +32,6 @@ Submit the original detected file/hash and, separately, the review candidate to 
 ## 1.4.0 caption update
 
 No new permissions. This revision inherits the security review status above. No live Windows Defender clearance has been obtained.
+
+## 1.5.0
+In addition to video, the download queue permits transcript-tagged local extension blobs with .en, .vi or .panel plus TXT or SRT suffix. Direct lecture downloads use the available player control. No new permissions. Windows Defender clearance is still pending.
