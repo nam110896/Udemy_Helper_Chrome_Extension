@@ -100,24 +100,51 @@ async function badge(s){
   await chrome.action.setBadgeText({text:s.phase==="paused"?"PAU":s.phase==="recovering"?"TRY":s.recording?"REC":s.enabled?"ON":""}).catch(()=>{});
   await chrome.action.setBadgeBackgroundColor({color:s.recording&&s.phase!=="paused"?"#b42318":"#475467"}).catch(()=>{});
 }
+// Defense in depth: only our offscreen recorder's local object URLs and
+// generated video paths may reach the browser download API. Webpage text is
+// never an executable command, URL, or arbitrary filesystem path.
+function validPendingVideo(p){
+  if(!p||typeof p.token!=="string"||typeof p.url!=="string"||typeof p.filename!=="string")return false;
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.token))return false;
+  const prefix="blob:"+chrome.runtime.getURL("");
+  if(!p.url.startsWith(prefix)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.url.slice(prefix.length)))return false;
+  const parts=p.filename.split("/");
+  if(parts.length!==3||parts[0]!=="Udemy_helper")return false;
+  const [,folder,file]=parts;
+  if(!folder||UH.safeComponent(folder,76)!==folder)return false;
+  // Filename always starts with a positive sequence and ends in a real video
+  // suffix; reject traversal, control characters, absolute paths and NTFS ADS.
+  if(!/^[1-9]\d*(?:[. (])/.test(file)||!/\.(mp4|webm)$/i.test(file))return false;
+  return file.length<=260&&!/[<>:"\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(file);
+}
+function ownsPendingDownload(d,p){
+  return !!d&&Number.isInteger(d.id)&&d.url===p.url&&d.byExtensionId===chrome.runtime.id;
+}
 async function savePending(s){
-  // Called only in the worker's serialized queue. Keep blob URLs alive until a
-  // browser download reports a terminal state. Reconcile after worker restarts.
+  // Keep blob URLs alive until a verified browser download reaches a terminal
+  // state; never treat an unrelated download ID as successful (would lose data).
   for(const p of s.pending){
-    if(p.state==="downloading" && Number.isInteger(p.downloadId)){
+    if(p.state!=="queued"&&p.state!=="downloading")continue;
+    if(!validPendingVideo(p)){
+      await command("DOWNLOAD_FAILED",{token:p.token,problem:"Từ chối tải: nguồn hoặc tên video không hợp lệ."});
+      continue;
+    }
+    if(p.state==="downloading"){
+      if(!Number.isInteger(p.downloadId)){await command("DOWNLOAD_FAILED",{token:p.token,problem:"ID tải xuống không hợp lệ."});continue;}
       const [d]=await chrome.downloads.search({id:p.downloadId});
-      if(d?.state==="complete") await command("DOWNLOAD_DONE",{token:p.token});
-      else if(!d||d.state==="interrupted") await command("DOWNLOAD_FAILED",{token:p.token,problem:d?.error||"Không tìm thấy download."});
+      if(!ownsPendingDownload(d,p))await command("DOWNLOAD_FAILED",{token:p.token,problem:"Không tìm thấy download thuộc bản ghi này."});
+      else if(d.state==="complete") await command("DOWNLOAD_DONE",{token:p.token});
+      else if(d.state==="interrupted") await command("DOWNLOAD_FAILED",{token:p.token,problem:d.error||"Download bị ngắt."});
     } else if(p.state==="queued"){
       try{
-        // If the worker died after chrome.downloads.download but before MARK,
-        // find the existing item by its unique blob URL rather than duplicate it.
-        const existing=(await chrome.downloads.search({url:p.url})).find(d=>d.state!=="interrupted");
+        const existing=(await chrome.downloads.search({url:p.url})).find(d=>ownsPendingDownload(d,p)&&d.state!=="interrupted");
         const id=existing?.id ?? await chrome.downloads.download({url:p.url,filename:p.filename,conflictAction:"uniquify",saveAs:false});
         await command("DOWNLOAD_MARK",{token:p.token,downloadId:id});
         const [d]=await chrome.downloads.search({id});
-        if(d?.state==="complete")await command("DOWNLOAD_DONE",{token:p.token});
-        else if(d?.state==="interrupted")await command("DOWNLOAD_FAILED",{token:p.token,problem:d.error||"Download bị ngắt."});
+        if(ownsPendingDownload(d,p)){
+          if(d.state==="complete")await command("DOWNLOAD_DONE",{token:p.token});
+          else if(d.state==="interrupted")await command("DOWNLOAD_FAILED",{token:p.token,problem:d.error||"Download bị ngắt."});
+        }
       }catch(e){
         await command("DOWNLOAD_FAILED",{token:p.token,problem:errText(e)});
       }
@@ -230,7 +257,7 @@ async function start(tabId){
   }catch(e){await command("STOP").catch(()=>{});throw e;}
 }
 function fromPopup(sender){
-  return sender.id===chrome.runtime.id && sender.url===chrome.runtime.getURL("popup.html");
+  return sender.id===chrome.runtime.id && !sender.tab && sender.url===chrome.runtime.getURL("popup.html");
 }
 function fromCourse(sender){
   return sender.id===chrome.runtime.id && sender.frameId===0 && Number.isInteger(sender.tab?.id)&&!!UH.route(sender.url);
@@ -300,14 +327,14 @@ async function handle(m,sender){
       return {};
     }
     case "OFFSCREEN_CHANGED":{
-      if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL(OFFSCREEN))return {};
+      if(sender.id!==chrome.runtime.id||sender.tab||sender.url!==chrome.runtime.getURL(OFFSCREEN))return {};
       await sync(await recoverIfNeeded(await state()));return {};
     }
     default:throw new Error("Unknown background command.");
   }
 }
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
-  if(m.target!=="background"||sender.id!==chrome.runtime.id)return;
+  if(!m||typeof m!=="object"||m.target!=="background"||typeof m.type!=="string"||sender.id!==chrome.runtime.id)return;
   queue(()=>handle(m,sender)).then(result=>respond({ok:true,...result}),e=>{
     lastError=errText(e);
     console.error("[Udemy_helper]",m.type,lastError);

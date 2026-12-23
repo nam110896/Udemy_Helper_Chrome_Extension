@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 — security review candidate, not cleared by antivirus
+- Reported Microsoft Defender detection `Trojan:Script/Ulthar.A!ml` on background.js in v1.2.0; do not install the flagged archive.
+- Restrict the download dispatcher to same-extension local blob URLs and generated MP4/WebM paths; reject remote URLs, foreign blobs and filesystem traversal.
+- Verify each reconciled download belongs to this extension and the exact recording before removing temporary data.
+- Restrict offscreen message sender to coordinator rather than content scripts and unrelated extension pages; explicit extension-page CSP blocks network connections and remote resources.
+- 38/38 passing simulated contract tests. No Microsoft/Windows antivirus result is available; this does not establish that either detection is a false positive. See SECURITY.md.
+
 ## 1.2.0
 - New Auto Skip Non-Video toggle enabled by default; optional quiz, assignment, standalone reading/document, exercise routes.
 - Prefer explicit skip in English/Vietnamese, then positively identified curriculum navigation; never auto-answer, submit, mark complete, or bypass access restrictions.

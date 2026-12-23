@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Udemy_helper",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Tự động chuyển bài, bỏ qua khảo sát tùy chọn và ghi tab học Udemy khi được phép.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -35,5 +35,8 @@
       ],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+  }
 }

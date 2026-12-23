@@ -29,11 +29,11 @@ function setup({failMP4=false,empty=false}={}){
     AudioContext:class{constructor(){this.state="running"}createMediaStreamSource(){return {connect(){}}}createGain(){const g={gain:{value:1},connect(){}};gains.push(g);return g;}async close(){}},
     MediaRecorder:Recorder,
     navigator:{mediaDevices:{async getUserMedia(){return stream}},storage:{async getDirectory(){return {async getDirectoryHandle(){return dir}}}}},
-    chrome:{runtime:{id:"extension",onMessage:{addListener(f){listener=f}},async sendMessage(m){notifications.push(m)}}}});
+    chrome:{runtime:{id:"extension",getURL:f=>"chrome-extension://extension/"+f,onMessage:{addListener(f){listener=f}},async sendMessage(m){notifications.push(m)}}}});
   vm.runInContext(src("shared.js"),context);
   vm.runInContext(src("offscreen.js"),context);
   const send=(type,extra={})=>new Promise((resolve,reject)=>listener({target:"offscreen",type,...extra},{id:"extension"},r=>r.ok?resolve(r.state):reject(Error(r.error))));
-  return {send,files,revoke,tracks,recorders,context,gains,stream,advance(ms){now+=ms;}};
+  return {send,files,revoke,tracks,recorders,context,gains,stream,dispatch(m,sender){return listener(m,sender,()=>{});},advance(ms){now+=ms;}};
 }
 const a={key:"udemy.com/course/1",title:"Bài đầu: Giới thiệu",folder:"Khóa học mẫu",ready:true};
 const b={key:"udemy.com/course/2",title:"Bài 2",folder:"Khóa học mẫu",ready:true};
@@ -177,4 +177,12 @@ test("a second instructional video within the same Lab resets the ended guard",a
   const s=await send("LESSON",{lesson:{...lab,clipId:"2"},number:2});
   assert.equal(s.recording,true);assert.equal(s.clipId,"2");
   await send("STOP");
+});
+
+test("offscreen rejects direct capture requests from content scripts and other extension pages",async()=>{
+  const t=setup(),m={target:"offscreen",type:"OPEN",tabId:1,streamId:"fake"};
+  assert.equal(t.dispatch(m,{id:"extension",tab:{id:1},url:"https://www.udemy.com/course/test/learn/lecture/1"}),undefined);
+  assert.equal(t.dispatch(m,{id:"extension",url:"chrome-extension://extension/popup.html"}),undefined);
+  assert.equal(t.dispatch(m,{id:"foreign",url:"chrome-extension://foreign/background.js"}),undefined);
+  assert.equal((await t.send("STATUS")).enabled,false);
 });

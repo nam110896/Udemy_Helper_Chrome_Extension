@@ -7,7 +7,7 @@ function setup(){
   const b={key:"www.udemy.com/test/2",title:"Lesson 2",ready:true,url:url2};
   let current=a,listener,exists=false;
   let s={enabled:false,recording:false,tabId:null,lessonKey:null,pending:[],error:""};
-  const storage={},calls=[],removed=[],items=[
+  const storage={},calls=[],removed=[],downloads=[],items=[
     {id:11,filename:"/Downloads/Udemy_helper/test/1.Title.mp4",state:"complete",exists:true,byExtensionId:"fake",fileSize:42},
     {id:12,filename:"/Downloads/Udemy_helper/test/2.Title.webm",state:"complete",exists:true,byExtensionId:"other",fileSize:15},
     {id:13,filename:"/Downloads/other.mp4",state:"complete",exists:true,byExtensionId:"fake",fileSize:50},
@@ -36,8 +36,11 @@ function setup(){
     tabCapture:{async getMediaStreamId(){return "fake-stream"}},
     action:{async setBadgeText(){},async setBadgeBackgroundColor(){}},
     downloads:{onChanged:event(),async search(q){
-      return items.filter(d=>(q.id===undefined||d.id===q.id)&&(!q.filenameRegex||new RegExp(q.filenameRegex).test(d.filename))&&(!q.state||d.state===q.state));
-    },async download(){return 1},async removeFile(id){const d=items.find(x=>x.id===id);if(!d)throw Error("missing");d.exists=false;removed.push(id);}}
+      return items.filter(d=>(q.id===undefined||d.id===q.id)&&(!q.filenameRegex||new RegExp(q.filenameRegex).test(d.filename))&&(!q.state||d.state===q.state)&&(!q.url||q.url===d.url));
+    },async download(options){
+      downloads.push(options);const id=100+downloads.length;
+      items.push({id,url:options.url,byExtensionId:"fake",filename:"/Downloads/"+options.filename,state:"in_progress",exists:true});return id;
+    },async removeFile(id){const d=items.find(x=>x.id===id);if(!d)throw Error("missing");d.exists=false;removed.push(id);}}
   };
   const ctx=vm.createContext({console:{...console,error(){}},chrome,URL,TextEncoder});
   ctx.importScripts=f=>vm.runInContext(src(f),ctx);
@@ -45,7 +48,7 @@ function setup(){
   const popup={id:"fake",url:extension+"popup.html"};
   const course=()=>({id:"fake",url:current.url,frameId:0,tab:{id:7}});
   const send=(type,extra={},sender=popup)=>new Promise(resolve=>listener({target:"background",type,...extra},sender,resolve));
-  return {a,b,send,course,storage,calls,removed,items,setCurrent(v){current=v},setState(v){s={...s,...v}}};
+  return {a,b,send,course,storage,calls,removed,items,downloads,ctx,setCurrent(v){current=v},setState(v){s={...s,...v}}};
 }
 test("coordinator limits capture to course, ignores stale events and does not increment for ended lesson",async()=>{
   const t=setup();
@@ -130,4 +133,45 @@ test("same-video reconnect reuses number and folder after capture interruption",
   assert.equal(t.storage.courseIndex["www.udemy.com/test"].count,1);
   const cmd=t.calls.filter(x=>x.type==="LESSON").at(-1);
   assert.equal(cmd.number,1);assert.equal(cmd.lesson.partIndex,2);
+});
+
+const token="0184a642-2c62-4e6d-80b4-fe0b18b21000";
+const video={token,state:"queued",url:"blob:chrome-extension://fake/0184a642-2c62-4e6d-80b4-fe0b18b21001",filename:"Udemy_helper/Khóa học/1.Tiếng Việt.mp4"};
+async function reconcile(t,p){t.ctx.payload={pending:[p]};await vm.runInContext("savePending(payload)",t.ctx);}
+test("download boundary rejects remote URLs, foreign blobs, traversal and non-video files",async()=>{
+  const t=setup();
+  for(const p of [
+    {...video,url:"https://example.com/evil.js"},
+    {...video,url:"blob:chrome-extension://other/0184a642-2c62-4e6d-80b4-fe0b18b21001"},
+    {...video,url:video.url+"?query"},
+    {...video,filename:"Udemy_helper/../1.Test.mp4"},
+    {...video,filename:"Udemy_helper/test/../../1.Test.mp4"},
+    {...video,filename:"Udemy_helper/test/1.Test.exe"},
+    {...video,filename:"Udemy_helper/test/1.Test:evil.mp4"},
+    {...video,filename:"Udemy_helper/test/1.Test\\evil.mp4"},
+    {...video,token:"bad"}
+  ])await reconcile(t,p);
+  assert.equal(t.downloads.length,0);
+  assert.equal(t.calls.filter(x=>x.type==="DOWNLOAD_FAILED").length,9);
+});
+test("valid local MP4 and WebM object URLs are downloaded with collision protection",async()=>{
+  const t=setup();
+  await reconcile(t,video);
+  await reconcile(t,{...video,token:"0184a642-2c62-4e6d-80b4-fe0b18b21002",url:video.url.replace(/001$/,"003"),filename:"Udemy_helper/Khóa học/2.webm"});
+  assert.equal(t.downloads.length,2);
+  assert.equal(t.downloads[0].conflictAction,"uniquify");
+  assert.equal(t.calls.filter(x=>x.type==="DOWNLOAD_MARK").length,2);
+});
+test("a foreign or mismatched download ID cannot finalize recorder data",async()=>{
+  const t=setup();
+  t.items.push({id:20,url:video.url,byExtensionId:"other",state:"complete"});
+  t.items.push({id:21,url:"blob:chrome-extension://fake/other",byExtensionId:"fake",state:"complete"});
+  await reconcile(t,{...video,state:"downloading",downloadId:20});
+  await reconcile(t,{...video,state:"downloading",downloadId:21});
+  assert.equal(t.calls.filter(x=>x.type==="DOWNLOAD_DONE").length,0);
+  assert.equal(t.calls.filter(x=>x.type==="DOWNLOAD_FAILED").length,2);
+  await reconcile(t,video);assert.equal(t.downloads.length,1); // never reuse foreign URL
+  const own=t.items.at(-1);own.state="complete";
+  await reconcile(t,{...video,state:"downloading",downloadId:own.id});
+  assert.equal(t.calls.filter(x=>x.type==="DOWNLOAD_DONE").length,1);
 });

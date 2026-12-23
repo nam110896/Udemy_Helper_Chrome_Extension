@@ -1,20 +1,22 @@
-# Udemy_helper v1.2.0
+# Udemy_helper v1.2.1 (security review candidate)
 
 Chrome Extension · Manifest V3 · Chrome 116+ · Windows/macOS/Linux
 
 A local-first learning assistant for Udemy. Automatically skip optional feedback prompts and non-video course items, select English or Vietnamese captions, advance lectures, record authorized tab video and audio, and organize recordings by course.
 
-**Bản v1.2.0 — hướng dẫn tiếng Việt.** Chỉ ghi nội dung bạn có quyền ghi/lưu. Extension không vượt DRM, paywall hoặc giới hạn truy cập; không tự gửi đánh giá và không tải luồng video gốc.
+**Bản v1.2.1 — ứng viên kiểm định bảo mật.** Chỉ ghi nội dung bạn có quyền ghi/lưu. Extension không vượt DRM, paywall hoặc giới hạn truy cập; không tự gửi đánh giá và không tải luồng video gốc.
 
-## Cài đặt nhanh
+> **Cảnh báo bảo mật (22/12/2026):** Windows Defender đã báo `Trojan:Script/Ulthar.A!ml` trên `background.js` bên trong ZIP v1.2.0, trước đó có báo `Trojan:Script/Wacatac.H!ml`. Chưa có kết luận phân tích của Microsoft. Không cài/chạy bản bị cảnh báo hoặc bỏ qua bảo vệ. Bản v1.2.1 gia cố giới hạn luồng download, kiểm tra nguồn message và CSP; chỉ là ứng viên để kiểm định, chưa được xác nhận sạch bởi antivirus. Xem [SECURITY.md](SECURITY.md). Các hướng dẫn cài dưới đây chỉ áp dụng sau khi kiểm định đã hoàn tất.
 
-1. Tải [Udemy_helper_1.2.0.zip](dist/Udemy_helper_1.2.0.zip) từ repository, hoặc chọn Code → Download ZIP.
+## Cài đặt nhanh (sau kiểm định)
+
+1. Sau khi gói cài đặt đã được xác minh an toàn, tải gói chính thức đã được kiểm định. Không dùng gói review để cài đặt khi chưa có kết quả.
 2. Giải nén vào thư mục cố định.
 3. Mở Chrome → `chrome://extensions` → bật Developer mode → Load unpacked.
 4. Chọn thư mục **Udemy_helper** chứa trực tiếp `manifest.json`.
 5. Pin extension rồi refresh trang học Udemy. Xem [INSTALL.md](INSTALL.md) để cập nhật an toàn từ v1.0.0 hoặc v1.1.0.
 
-## Tính năng v1.2.0
+## Tính năng v1.2.1
 
 | Chức năng | Hành vi |
 |---|---|
@@ -124,7 +126,7 @@ Chạy ở thư mục extension (cần Node.js 20+):
 ```sh
 node --test tests/*.cjs
 ```
-Kết quả build: 34/34 contract tests đạt, kiểm tra syntax các file .js và parse manifest. Fixtures mô phỏng Chrome/MediaRecorder/OPFS, menu caption, popup survey tiếng Việt, skip quiz/assignment/tài liệu và bộ đếm chỉ video, quyền xóa file, mute, course sequence, WebM fallback, nhanh đổi bài, highest quality 720p/1080p, sidebar, Lab tutorial/cảnh báo workspace, pause-resume, lỗi encoder/stream và thử reconnect. Không có Chrome/ Udemy end-to-end thực trong môi trường build.
+Kết quả build: 38/38 contract tests đạt, kiểm tra syntax các file .js và parse manifest. Fixtures mô phỏng Chrome/MediaRecorder/OPFS, menu caption, popup survey tiếng Việt, skip quiz/assignment/tài liệu và bộ đếm chỉ video, quyền xóa file, mute, course sequence, WebM fallback, nhanh đổi bài, highest quality 720p/1080p, sidebar, Lab tutorial/cảnh báo workspace, pause-resume, lỗi encoder/stream và thử reconnect, giới hạn download cục bộ, kiểm tra quyền sở hữu download và chặn lệnh capture trực tiếp từ content script. Không có Chrome/ Udemy end-to-end thực trong môi trường build.
 
 ### Test thực tế cần thực hiện sau cài
 - Video ngắn được phép ghi: record 10 giây, bật Mute Playback 10 giây, tắt Mute Playback 10 giây, Stop & Save; kiểm tra 3 khoảng đều có tiếng trong file.

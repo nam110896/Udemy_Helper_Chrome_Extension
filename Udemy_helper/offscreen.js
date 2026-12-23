@@ -337,7 +337,10 @@ async function handle(m) {
   }
 }
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
-  if(m.target!=="offscreen" || sender.id!==chrome.runtime.id) return;
+  // Reject course content-script messages and other extension pages. The
+  // background worker is the sole coordinator; Chrome may omit sender.url.
+  if(!m||typeof m!=="object"||m.target!=="offscreen"||typeof m.type!=="string"||sender.id!==chrome.runtime.id||sender.tab||
+    (sender.url&&sender.url!==chrome.runtime.getURL("background.js")))return;
   enqueue(()=>handle(m)).then(state=>respond({ok:true,state}),e=>{
     error=message(e);
     // If acquiring media or starting the encoder fails, release capture via the same queue.
