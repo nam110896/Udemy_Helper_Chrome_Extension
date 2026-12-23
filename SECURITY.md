@@ -28,3 +28,7 @@ Version 1.3.0 preserves the security restrictions above. Adds an explicit, defau
 Submit the original detected file/hash and, separately, the review candidate to [Microsoft Security Intelligence file submission](https://www.microsoft.com/en-us/wdsi/filesubmission) for analysis. Sign in as needed, give the detection name, affected path and original hash, and describe the suspected incorrect detection without claiming certainty. The candidate archive is intended only for security analysis until cleared. Do not restore or download blocked files to bypass the warning. Follow Microsoft guidance and wait for analyst results before recommending installation.
 
 [Microsoft threat description](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Trojan%3AScript%2FUlthar.A%21ml)
+
+## 1.4.0 caption update
+
+No new permissions. This revision inherits the security review status above. No live Windows Defender clearance has been obtained.

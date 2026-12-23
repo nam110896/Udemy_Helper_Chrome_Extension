@@ -2,8 +2,8 @@
    Not a real Udemy browser. Deliberately no npm dependencies. */
 const test=require("node:test"),assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const src=f=>fs.readFileSync(path.join(__dirname,"..",f),"utf8");
-async function fixture({language="vi",hasVietnamese=true}={}){
-  let now=1000,interval,scheduled=[],open=false,chosen=null,survey=false,played=0;
+async function fixture({language="vi",hasVietnamese=true,hasEnglish=true,alreadyOpen=false,noButton=false,englishText="English [Auto]",viText="Vietnamese (Auto-generated)",offText="Off"}={}){
+  let now=1000,interval,scheduled=[],open=alreadyOpen,chosen=null,survey=false,played=0;
   const listeners={},clicks=[];
   function el(text,extra={}){
     return {textContent:text,disabled:false,isConnected:true,
@@ -18,18 +18,18 @@ async function fixture({language="vi",hasVietnamese=true}={}){
   const courseEnd=el("Hỏi tôi khi kết thúc khóa học",{click(){clicks.push(this.textContent);survey=false;}});
   const rating=el("Bạn hiện sẽ xếp hạng trải nghiệm của mình về khóa học này ở mức nào? Chọn xếp hạng Hỏi tôi sau Hỏi tôi khi kết thúc khóa học",
     {querySelectorAll(){return [later,courseEnd];}});
-  const english=el("English [Auto]",{click(){chosen="en";open=false;clicks.push(this.textContent)}});
-  const vietnamese=el("Vietnamese (Auto-generated)",{click(){chosen="vi";open=false;clicks.push(this.textContent)}});
-  const off=el("Off");
-  const menu=el("",{attrs:{"data-purpose":"captions-menu"},querySelectorAll(){return hasVietnamese?[english,vietnamese,off]:[english,off]}});
+  const english=el(englishText,{click(){chosen="en";open=false;clicks.push(this.textContent)}});
+  const vietnamese=el(viText,{click(){chosen="vi";open=false;clicks.push(this.textContent)}});
+  const off=el(offText,{click(){chosen="off";open=false;clicks.push(this.textContent)}});
+  const menu=el("",{attrs:{"data-purpose":"captions-menu"},contains(el){return [english,vietnamese,off].includes(el)},querySelectorAll(){return [...(hasEnglish?[english]:[]),...(hasVietnamese?[vietnamese]:[]),off]}});
   const button=el("Captions",{getAttribute(name){if(name==="aria-expanded")return String(open);if(name==="aria-controls")return "cc-menu";return null;},
     click(){open=!open;clicks.push("toggle captions")}});
-  const doc={documentElement:{},getElementById(id){return id==="cc-menu"&&open?menu:null;},
+  const doc={documentElement:{},addEventListener(name,fn){listeners["doc"+name]=fn;},getElementById(id){return id==="cc-menu"&&open?menu:null;},
     querySelector(){return null;},
     querySelectorAll(q){
       if(q==="video")return [player];
       if(q.includes('[role="dialog"]')&&q.includes("course-rating"))return survey?[rating]:[];
-      if(q.startsWith('button[data-purpose="captions-dropdown"]'))return [button];
+      if(q.startsWith('button[data-purpose="captions-dropdown"]'))return noButton?[]:[button];
       if(q.includes('[role="listbox"]'))return open?[menu]:[];
       return [];
     }};
@@ -39,7 +39,7 @@ async function fixture({language="vi",hasVietnamese=true}={}){
     HTMLMediaElement:{HAVE_CURRENT_DATA:2},getComputedStyle(){return {visibility:"visible"}},
     MutationObserver:class{observe(){}},performance:{now:()=>now},Date:class extends Date{static now(){return now;}},
     setTimeout(fn){scheduled.push(fn);return scheduled.length;},setInterval(fn){interval=fn;return 1;},
-    chrome:{storage:{local:{async get(){return {settings:{autoSkipSurvey:true,subtitle:language}}}},onChanged:{addListener(){}}},
+    chrome:{storage:{local:{async get(){return {settings:{autoSkipSurvey:true,subtitle:language}}}},onChanged:{addListener(fn){listeners.change=fn;}}},
       runtime:{async sendMessage(){return {ok:true}},onMessage:{addListener(fn){listeners.message=fn}}}}});
   vm.runInContext(src("shared.js"),context);vm.runInContext(src("content.js"),context);
   await Promise.resolve();await Promise.resolve();
@@ -50,7 +50,10 @@ async function fixture({language="vi",hasVietnamese=true}={}){
     await Promise.resolve();await Promise.resolve();
   }
   function snapshot(){let result;listeners.message({target:"content",type:"GET_LESSON"},{},r=>result=r);return result;}
-  return {step,snapshot,clicks,player,setSurvey(v){survey=v;},get chosen(){return chosen},get played(){return played},context};
+  return {step,snapshot,clicks,player,english,vietnamese,
+    manual(el){open=true;listeners.docclick({isTrusted:true,target:{closest(){return el;}}});el.click();},
+    next(){context.location.href="https://www.udemy.com/course/test/learn/lecture/2";player.currentSrc="blob:second";player.currentTime=0;},
+showEnglish(){hasEnglish=true;},select(lang){listeners.change({settings:{newValue:{subtitle:lang}}},"local");},setSurvey(v){survey=v;},get chosen(){return chosen},get played(){return played},context};
 }
 test("prioritize Hỏi tôi khi kết thúc khóa học; resume the same previously playing video",async()=>{
   const f=await fixture();
@@ -64,9 +67,10 @@ test("prioritize Hỏi tôi khi kết thúc khóa học; resume the same previou
 });
 test("Vietnamese selection does not click English if Vietnamese missing",async()=>{
   const f=await fixture({language:"vi",hasVietnamese:false});
-  for(let i=0;i<8;i++)await f.step(600);
-  assert.equal(f.chosen,null);
-  assert.equal(f.snapshot().subtitle.state,"unavailable");
+  for(let i=0;i<14;i++)await f.step(600);
+  assert.equal(f.chosen,"off");
+  assert.equal(f.snapshot().subtitle.state,"off");
+  assert.equal(f.clicks.includes("English [Auto]"),false);
 });
 test("select English or Vietnamese exactly, without repeatedly opening the menu",async()=>{
   for(const lang of ["vi","en"]){
@@ -88,4 +92,55 @@ test("recognize rating labels and only the two approved subtitle settings",async
   assert.equal(U.subtitleLanguage("Tiếng Việt"),"vi");
   assert.equal(U.subtitleLanguage("Spanish"),null);
   assert.equal(U.validSetting("subtitle","vi-en"),false);
+});
+async function ticks(f,n=18){for(let i=0;i<n;i++)await f.step(600);}
+test("localized caption matrix rejects settings, unrelated languages and mixed labels",async()=>{
+  const U=(await fixture()).context.UH;
+  for(const value of ["Tiếng Anh [Tự động]","Tiếng Anh [Tự động]".normalize("NFD"),"English (UK) [Auto]","EN_us","en-GB","Tiếng Anh (Mỹ)","English\u200b[Auto]"])assert.equal(U.subtitleLanguage(value),"en",value);
+  for(const value of ["Tiếng Việt", "TIẾNG VIỆT [TỰ ĐỘNG]","Tieng Viet","vietnamese","Vietnameses","vi-VN","Vietnamese [Auto]"])assert.equal(U.subtitleLanguage(value),"vi",value);
+  for(const value of ["English (Vietnamese)","Vietnamese / English","Cài đặt phụ đề","Tiếng Đức [Tự động]","Spanish (Spain)","English settings"])assert.equal(U.subtitleLanguage(value),null,value);
+  for(const value of ["Tắt","Off","Tắt phụ đề"])assert.equal(U.subtitleLanguage(value),"off");
+});
+test("Vietnamese Udemy UI detects English in an already-open menu without a known button",async()=>{
+  const f=await fixture({language:"en",alreadyOpen:true,noButton:true,englishText:"Tiếng Anh [Tự động]",viText:"Tiếng Việt"});
+  await ticks(f);assert.deepEqual(f.clicks,["Tiếng Anh [Tự động]"]);
+});
+test("when English is missing choose Tắt once, never Vietnamese",async()=>{
+  const f=await fixture({language:"en",hasEnglish:false,offText:"Tắt",viText:"Tiếng Việt"});
+  await ticks(f);assert.deepEqual(f.clicks,["toggle captions","Tắt"]);assert.equal(f.snapshot().subtitle.state,"off");
+});
+test("late English rows win before missing-language fallback",async()=>{
+  const f=await fixture({language:"en",hasEnglish:false,alreadyOpen:true});
+  await ticks(f,6);f.showEnglish();await ticks(f);assert.equal(f.chosen,"en");assert.ok(!f.clicks.includes("Off"));
+});
+test("popup preference change applies immediately to same lecture",async()=>{
+  const f=await fixture({language:"en",viText:"Vietnameses"});
+  await ticks(f);assert.equal(f.chosen,"en");f.select("vi");await ticks(f);assert.equal(f.chosen,"vi");
+});
+test("native fallback disables unrelated captions, leaves metadata alone, handles late tracks",async()=>{
+  const f=await fixture({language:"en",noButton:true});
+  const tracks=f.player.textTracks;
+  tracks.push({kind:"metadata",mode:"hidden"},{kind:"captions",language:"vi",mode:"showing"});
+  await ticks(f);assert.equal(tracks[1].mode,"disabled");assert.equal(tracks[0].mode,"hidden");
+  tracks.push({kind:"subtitles",language:"en-GB",mode:"disabled"});await ticks(f);assert.equal(tracks[2].mode,"showing");
+});
+test("ambiguous row metadata does not choose the wrong track or turn off",async()=>{
+  const f=await fixture({language:"en",hasVietnamese:false});
+  f.english.attrs={"data-language":"vi"};await ticks(f);assert.equal(f.chosen,null);assert.equal(f.snapshot().subtitle.state,"unavailable");
+});
+test("unknown menu shows an honest status instead of claiming captions are disabled",async()=>{
+  const f=await fixture({noButton:true});await ticks(f);assert.equal(f.snapshot().subtitle.state,"unavailable");
+});
+test("manual player selection wins through polling, popup changes and new lessons reset it",async()=>{
+  const f=await fixture({language:"en"});await ticks(f);
+  f.manual(f.vietnamese);await ticks(f);
+  assert.equal(f.snapshot().subtitle.state,"manual");assert.equal(f.chosen,"vi");
+  f.select("vi");await ticks(f);assert.equal(f.snapshot().subtitle.state,"applied");
+  f.manual(f.english);await ticks(f);assert.equal(f.chosen,"en");
+  f.next();await ticks(f);assert.equal(f.chosen,"vi");
+});
+test("a user's choice during menu discovery cancels pending automatic selection",async()=>{
+  const f=await fixture({language:"en"});await ticks(f,5);
+  f.manual(f.vietnamese);await ticks(f);assert.equal(f.chosen,"vi");
+  assert.equal(f.snapshot().subtitle.state,"manual");
 });

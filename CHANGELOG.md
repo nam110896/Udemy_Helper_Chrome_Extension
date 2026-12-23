@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 — bilingual caption handling (security review candidate)
+- Normalize English and Vietnamese captions, including translated auto labels, locale codes and the spelling “Vietnameses”.
+- Support open caption menus, scrolling lists, menu options and native caption tracks. Wait for late options before choosing Off when the requested language is absent.
+- Respect a manual player selection until a new clip or a changed popup preference. Report unreadable and conflicting menus separately.
+- 57 simulated tests passed. Live Udemy and Windows Defender verification are pending.
+
 ## 1.3.0 — workspace exit flow (security review candidate)
 - Add Lab Workspace setting: close X then Next (default), end workspace then Next (explicit data-loss consent), or manual.
 - Pause recorder while recognized workspace dialog overlays the lesson; finalize and queue before navigating. Keep recording capture armed for subsequent lesson.

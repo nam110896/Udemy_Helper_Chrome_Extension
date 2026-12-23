@@ -81,11 +81,23 @@
   function videoBitrate(height){
     return height>=2160?20_000_000:height>=1440?12_000_000:height>=1080?8_000_000:height>=720?4_500_000:3_500_000;
   }
+  // Canonicalize only caption labels. Do not strip arbitrary annotations:
+  // "English (Vietnamese)" and bilingual rows must not match either choice.
+  function captionLabel(value){
+    return normalize(value).normalize("NFD").replace(/\p{M}/gu,"").replace(/đ/g,"d")
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,"")
+      .replace(/[✓✔●•]/g," ").replace(/\s+/g," ").trim();
+  }
+  function autoCaption(value){
+    return /\b(?:auto(?:[\s-]?generated)?|tu dong)\b/.test(captionLabel(value));
+  }
   function subtitleLanguage(value){
-    // Menu labels may include [Auto], (auto-generated), CC, or locale names.
-    const t=normalize(value).replace(/\s*(?:\[[^\]]*\]|\([^)]*\))\s*/g," ").trim();
-    if(/^(?:english|tiếng anh|en)(?:\s+(?:cc|auto(?:-generated)?|tự động|us|uk))?$/.test(t)||/^en(?:-[a-z]{2})?$/.test(t))return "en";
-    if(/^(?:vietnamese|tiếng việt|vi)(?:\s+(?:cc|auto(?:-generated)?|tự động))?$/.test(t)||/^vi(?:-vn)?$/.test(t))return "vi";
+    const t=captionLabel(value).replace(/[()[\]{}:,·]/g," ")
+      .replace(/\b(?:auto(?:[\s-]?generated)?|tu dong|duoc tao tu dong|tao tu dong|cc|selected|da chon)\b/g," ")
+      .replace(/\s+/g," ").trim();
+    if(/^(?:off|tat|none|khong co phu de|tat phu de|(?:captions|subtitles) off)$/.test(t))return "off";
+    if(/^(?:english|tieng anh|en|eng)(?:[ _-](?:us|uk|gb|au|ca|in|nz|united states|united kingdom|hoa ky|my|anh|vuong quoc anh))?$/.test(t))return "en";
+    if(/^(?:vietnameses?|tieng viet(?: nam)?|viet nam|vi|vie)(?:[ _-](?:vn|viet nam|vietnam))?$/.test(t))return "vi";
     return null;
   }
   function validSetting(key,value){
@@ -102,5 +114,5 @@
     'video/mp4;codecs=avc1.42001E,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4',
     'video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'
   ];
-  globalThis.UH=Object.freeze({defaults,route,safeComponent,slugTitle,fileName,normalize,isSurveyText,surveyRank,skipLabel,curriculumKind,qualityHeight,videoBitrate,subtitleLanguage,validSetting,managedDownload,mimeCandidates});
+  globalThis.UH=Object.freeze({defaults,route,safeComponent,slugTitle,fileName,normalize,isSurveyText,surveyRank,skipLabel,curriculumKind,qualityHeight,videoBitrate,autoCaption,subtitleLanguage,validSetting,managedDownload,mimeCandidates});
 })();

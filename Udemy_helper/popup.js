@@ -34,7 +34,7 @@ function render(){
   $("labExitMode").disabled=busy||!activeState||!!confirmation;
   $("qualityStatus").textContent=onCourse&&!nonVideoInfo?(qualityInfo?.message||"Đang chọn độ phân giải cao nhất…"):"Tự chọn độ phân giải khi mở video.";
   $("qualityStatus").className="subtitle-status "+(qualityInfo?.state||"");
-  $("subtitleStatus").textContent=onCourse&&!nonVideoInfo?(subtitleInfo?.message||"Đang kiểm tra phụ đề..."):"Tự chọn phụ đề khi mở bài video.";
+  $("subtitleStatus").textContent=onCourse&&!nonVideoInfo?(subtitleInfo?.message||"Đang kiểm tra phụ đề…"):"Tự chọn phụ đề khi mở bài video.";
   $("skipStatus").hidden=!onCourse||(!nonVideoInfo&&!skipInfo);
   $("skipStatus").textContent=skipInfo?.kind==="lab"?skipInfo.message:activeSettings.autoSkipNonVideo?(skipInfo?.message||"Đang kiểm tra bài không có video…"):"Auto Skip Non-Video đang tắt.";
   $("subtitleStatus").className="subtitle-status "+(subtitleInfo?.state||"");

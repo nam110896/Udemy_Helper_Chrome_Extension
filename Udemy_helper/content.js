@@ -507,107 +507,140 @@
     t.button=control;t.sub=null;t.opened=true;t.stageAt=now;t.next=now+160;
     if(control.getAttribute("aria-expanded")!=="true")control.click();
   }
+  const captionRows='button,li,[data-purpose="caption-menu-item"],[data-purpose="subtitle-menu-item"],[data-purpose^="captions-menu-item-"],[role="button"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="menuitem"],[role="option"],[role="radio"],[data-purpose="captions-menu-item"],[data-language],[data-language-code]';
   function subtitleControl(){
-    const selectors=[
+    for(const selector of [
       'button[data-purpose="captions-dropdown"]','button[data-purpose="captions-button"]',
       'button[data-purpose="captions-menu-button"]','button[data-purpose="subtitle-button"]',
-      '[data-purpose="captions-dropdown"] button',
-      'button[aria-label="Captions" i]','button[aria-label="Subtitles" i]',
-      'button[aria-label="Closed captions" i]','button[aria-label="Phụ đề" i]',
-      'button[aria-label^="Captions settings" i]'
-    ];
-    for(const selector of selectors)for(const el of document.querySelectorAll(selector)){
-      if(clickable(el))return el;
+      'button[data-purpose="captions-toggle"]','button[data-purpose="captions-dropdown-button"]',
+      '[data-purpose="captions-dropdown"] button[aria-expanded]',
+      'button[aria-label],[role="button"][aria-label],button[title]'
+    ])for(const el of document.querySelectorAll(selector)){
+      if(!clickable(el))continue;
+      if(selector.startsWith('button[aria-label]')&&!/^(?:closed captions|captions|subtitles?|phụ đề|bật phụ đề|tắt phụ đề)(?:$|[ (:,])/i.test(label(el)))continue;
+      if(!el.closest('[role="menu"],[role="listbox"]'))return el;
     }
     return null;
   }
-  const subtitleOptions=menu=>[...menu.querySelectorAll('button,[role="menuitemradio"],[role="menuitemcheckbox"],[role="menuitem"],[role="option"],[role="radio"],[data-purpose="captions-menu-item"]')]
-    .filter(clickable).map(el=>({el,lang:UH.subtitleLanguage(el.textContent)||UH.subtitleLanguage(el.getAttribute("aria-label"))}));
+  function captionChoice(el){
+    const values=["data-language-code","data-language","data-locale","aria-label","title"].map(k=>el.getAttribute(k));
+    values.push(el.innerText,el.textContent);
+    const langs=new Set(values.map(UH.subtitleLanguage).filter(Boolean));
+    if(!langs.size&&el.getAttribute("lang")&&!norm(el.textContent)){
+      const code=UH.subtitleLanguage(el.getAttribute("lang"));if(code)langs.add(code);
+    }
+    const checked=["aria-checked","aria-selected","aria-pressed"].some(k=>el.getAttribute(k)==="true");
+    return {el,lang:langs.size===1?[...langs][0]:null,conflict:langs.size>1,
+      auto:values.some(UH.autoCaption),checked};
+  }
+  function subtitleOptions(menu){
+    const rows=[...menu.querySelectorAll(captionRows)].filter(el=>clickable(el)&&!el.contains(menu));
+    return rows.filter(el=>!rows.some(other=>other!==el&&el.contains(other)&&other.matches('button,[role="menuitemradio"],[role="option"]'))).map(captionChoice);
+  }
   function subtitleMenu(button){
     const id=button?.getAttribute("aria-controls");
     const linked=id&&document.getElementById(id);
-    if(linked&&visible(linked)&&linked!==button)return linked;
-    const candidates=document.querySelectorAll('[data-purpose*="captions-menu" i],[data-purpose*="subtitle-menu" i],[role="menu"],[role="listbox"]');
-    for(const el of candidates){
-      if(el===button||!visible(el)||el.matches("button"))continue;
-      // Identify explicit subtitle menus, or menu roles with real language options.
+    const menus=document.querySelectorAll('[data-purpose="captions-menu"],[data-purpose="caption-menu"],[data-purpose="subtitles-menu"],[data-purpose*="captions-menu" i],[data-purpose*="subtitle-menu" i],[data-purpose="captions-dropdown"],[class*="captions-menu"],[role="menu"],[role="listbox"],[role="radiogroup"],[data-purpose*="caption"] ul');
+    for(const el of [linked,...menus]){
+      if(!el||el===button||!visible(el)||el.matches('button,[role="menuitemradio"],[role="option"],li'))continue;
+      const explicit=el===linked||/caption|subtitle|phụ đề/i.test([el.getAttribute("data-purpose"),el.getAttribute("class"),el.getAttribute("aria-label")].join(" "));
       const options=subtitleOptions(el);
-      const explicit=/caption|subtitle/i.test(el.getAttribute("data-purpose")||"");
-      const opened=button?.getAttribute("aria-expanded")==="true"||(subtitleTask?.opened&&subtitleTask.button===button);
-      if((explicit||opened)&&options.some(o=>o.lang)||(explicit&&options.length))return el;
+      const captionSettings=/cài đặt phụ đề|captions settings|subtitle settings/i.test(el.textContent);
+      const opened=button?.getAttribute("aria-expanded")==="true"||subtitleTask?.opened;
+      if(options.length&&(explicit||captionSettings||(opened&&options.some(o=>o.lang)&&!options.some(o=>UH.qualityHeight(o.el.textContent)))))return el;
     }
     return null;
   }
-  function nativeSubtitle(lang){
-    const tracks=Array.from(video?.textTracks||[]).filter(t=>t.kind==="subtitles"||t.kind==="captions");
-    const selected=tracks.find(t=>(UH.subtitleLanguage(t.language)||UH.subtitleLanguage(t.label))===lang);
-    if(!selected)return false;
-    try{
-      for(const track of tracks)track.mode=track===selected?"showing":"disabled";
-      return true;
-    }catch{return false;}
-  }
   function subtitleText(lang){return lang==="vi"?"Vietnamese":"English";}
-  function closeOwnedSubtitle(task){
-    if(!task.opened||!task.button?.isConnected)return;
-    if(task.button.getAttribute("aria-expanded")==="true"||subtitleMenu(task.button))task.button.click();
-    task.opened=false;
+  function closeOwnedSubtitle(t){
+    if(!t.opened||!t.button?.isConnected)return;
+    if(t.button.getAttribute("aria-expanded")==="true"||
+       (t.button.getAttribute("aria-expanded")==null&&subtitleMenu(t.button)))t.button.click();
+    t.opened=false;
   }
+  function nativeChoice(lang,allowOff){
+    const tracks=Array.from(video?.textTracks||[]).filter(t=>["captions","subtitles"].includes(t.kind));
+    if(!tracks.length)return null;
+    const matching=tracks.filter(t=>t.language?UH.subtitleLanguage(t.language)===lang:UH.subtitleLanguage(t.label)===lang);
+    const selected=matching.find(t=>t.mode==="showing")||matching.find(t=>!UH.autoCaption(t.label))||matching[0];
+    if(!selected&&!allowOff)return null;
+    try{
+      for(const t of tracks)t.mode=t===selected?"showing":"disabled";
+      return selected?lang:"off";
+    }catch{return null;}
+  }
+  // A real player selection wins for this clip. Programmatic clicks do not
+  // create overrides. A changed popup preference or new clip starts fresh.
+  document.addEventListener?.("click",event=>{
+    if(!event.isTrusted||!currentKey)return;
+    const row=event.target?.closest?.(captionRows);
+    const menu=row&&subtitleMenu(subtitleControl());
+    if(!menu||!menu.contains(row)||row===menu||row===subtitleControl())return;
+    if(!captionChoice(row).lang&&!row.matches('li,[role="menuitemradio"],[role="option"],[role="radio"],[data-purpose="captions-menu-item"]'))return;
+    subtitleTask={key:currentKey,lang:settings.subtitle,state:"manual",message:"Giữ lựa chọn trong player đến hết video này."};
+  },true);
   function subtitleTick(dialogs){
     if(!currentKey||!video||!confirmedMedia()||video.readyState<1||dialogs.length)return;
     const lang=settings.subtitle==="vi"?"vi":"en";
     if(!subtitleTask||subtitleTask.key!==currentKey||subtitleTask.lang!==lang){
       if(subtitleTask?.key===currentKey)closeOwnedSubtitle(subtitleTask);
-      subtitleTask={key:currentKey,lang,state:"searching",message:"Đang tìm "+subtitleText(lang)+"...",attempts:0,next:0,opened:false,button:null};
+      subtitleTask={key:currentKey,lang,state:"searching",message:"Đang tìm "+subtitleText(lang)+"…",started:Date.now(),attempts:0,next:0,opened:false};
     }
-    const t=subtitleTask, now=Date.now();
-    if(t.state!=="searching"||now<t.next)return;
-    const finish=(state,message)=>{t.state=state;t.message=message;};
-    if(t.opened){
-      const menu=subtitleMenu(t.button);
-      if(menu){
-        const match=subtitleOptions(menu).find(o=>o.lang===lang);
-        if(match){
-          if(match.el.getAttribute("aria-checked")!=="true"&&match.el.getAttribute("aria-selected")!=="true")match.el.click();
-          else closeOwnedSubtitle(t);
-          t.opened=false;
-          finish("applied","Đã chọn "+subtitleText(lang));return;
-        }
-        if(now-t.openedAt>=1200){
-          closeOwnedSubtitle(t);
-          if(nativeSubtitle(lang))finish("applied","Đã chọn "+subtitleText(lang));
-          else finish("unavailable","Không có phụ đề "+subtitleText(lang)+"; giữ nguyên phụ đề hiện tại.");
-        }
-        return;
+    const t=subtitleTask,now=Date.now();
+    if(t.state==="manual"||t.state==="applied"||now<t.next)return;
+    if(t.state==="off"||t.state==="unavailable"){
+      // A menu the learner opens later belongs to them. Only retry on new tracks.
+      if(t.trackCount===(video.textTracks?.length||0)){
+        if(t.state!=="unavailable"||now-t.started>30000)return;
+        const lateMenu=subtitleMenu(subtitleControl());
+        if(!lateMenu||!subtitleOptions(lateMenu).some(o=>o.lang===lang))return;
       }
-      if(now-t.openedAt<1600)return;
-      closeOwnedSubtitle(t);
-      t.next=now+450;
+      t.state="searching";t.attempts=0;t.started=now;t.signature=null;
     }
-    if(t.attempts>=5){
-      if(nativeSubtitle(lang))finish("applied","Đã chọn "+subtitleText(lang));
-      else finish("unavailable","Không tìm thấy phụ đề "+subtitleText(lang)+"; không tự đổi ngôn ngữ.");
+    const finish=(result)=>{
+      closeOwnedSubtitle(t);
+      t.trackCount=video.textTracks?.length||0;
+      t.state=result===lang?"applied":result==="off"?"off":"unavailable";
+      t.message=result===lang?"Đã chọn "+subtitleText(lang):result==="off"?
+        "Thiếu "+subtitleText(lang)+". Đã chọn Tắt phụ đề.":"Chưa xác minh được menu phụ đề. Kiểm tra trong player.";
+    };
+    const button=subtitleControl();
+    const menu=subtitleMenu(button);
+    if(menu){
+      const rows=subtitleOptions(menu);
+      const matches=rows.filter(o=>o.lang===lang);
+      const best=matches.find(o=>o.checked)||matches.find(o=>!o.auto)||matches[0];
+      const signature=rows.map(o=>o.el.textContent+"|"+o.lang).join("\n");
+      if(signature!==t.signature){t.signature=signature;t.stable=now;}
+      const waiting=menu.getAttribute("aria-busy")==="true"||now-t.stable<1200;
+      if(!best&&waiting&&now-t.started<9000)return;
+      if(!best&&(waiting||rows.some(o=>o.conflict))){finish(null);return;}
+      if(!best&&nativeChoice(lang,false)){finish(lang);return;}
+      // Off alone may be the menu shell while options are being fetched.
+      const off=rows.find(o=>o.lang==="off");
+      if(!best&&off&&rows.length===1&&now-t.started<4500)return;
+      const choice=best||off;
+      if(choice){
+        if(!choice.checked){choice.el.scrollIntoView?.({block:"nearest"});choice.el.click();}
+        // A click commonly closes the menu. Do not toggle it back open.
+        if(!choice.checked&&button?.getAttribute("aria-expanded")!=="true")t.opened=false;
+        if(choice.lang==="off")nativeChoice(lang,true);
+        finish(choice.lang);
+      }else finish(null);
       return;
     }
-    const button=subtitleControl();
+    // A missing/late control does not prove that a course lacks captions.
+    
+    if(t.opened&&now-t.openedAt<1800)return;
+    if(t.opened){closeOwnedSubtitle(t);t.signature=null;t.next=now+500;return;}
+    if(t.attempts>=5||now-t.started>9500){finish(nativeChoice(lang,true));return;}
     t.attempts++;
     if(!button){
-      if(nativeSubtitle(lang))finish("applied","Đã chọn "+subtitleText(lang));
-      else t.next=now+900;
+      if(nativeChoice(lang,false))finish(lang);
+      else t.next=now+800;
       return;
     }
-    const existing=subtitleMenu(button);
-    if(existing){
-      // Respect an already-open user menu; read and select the requested language
-      // only when a positively identified subtitle option is present.
-      const match=subtitleOptions(existing).find(o=>o.lang===lang);
-      if(match){
-        if(match.el.getAttribute("aria-checked")!=="true"&&match.el.getAttribute("aria-selected")!=="true")match.el.click();
-        finish("applied","Đã chọn "+subtitleText(lang));
-      }else finish("unavailable","Không có phụ đề "+subtitleText(lang)+"; giữ nguyên.");
-      return;
-    }
-    if(button.getAttribute("aria-expanded")==="true"){t.next=now+900;return;}
+    if(button.getAttribute("aria-expanded")==="true"){t.next=now+700;return;}
     t.button=button;t.opened=true;t.openedAt=now;t.next=now+180;
     button.click();
   }
